@@ -12,6 +12,8 @@ Wenn Angebote nur im WordPress-Adminbereich sichtbar sind, öffne dort **Dashboa
 
 Wenn WordPress bei einer Connector-Abfrage leere Update-Transients liefert, prüft der Connector den Objekt-Cache und die WordPress-Site-Optionen über die WordPress-API. Bei aktivem externem Objekt-Cache berücksichtigt er Site-Optionen nur, wenn der gespeicherte Prüfzeitpunkt höchstens 24 Stunden zurückliegt und mindestens so aktuell ist wie der sichtbare Cache-Stand. **Update-Quelle der letzten Abfrage** im Connector-Menü zeigt, ob dabei der gespeicherte WordPress-Cache oder die Admin-Kopie genutzt wurde.
 
+Nach den regulären WordPress-Hintergrundprüfungen übernimmt ein aktiver Connector die sichtbaren Ergebnisse in eigene Optionen für Core, Plugins und Themes. Sind die WordPress-Cache-Daten bei der Abfrage leer, kann der Connector auf diese Ergebnisse bis zu 24 Stunden nach dem ursprünglichen Prüfzeitpunkt zurückgreifen. Die Quelle heißt dann **WordPress-Hintergrundprüfung**. Der Connector legt dafür keine eigenen Zeitpläne an.
+
 ## Daten auf der WordPress-Seite
 
 Der Connector speichert den Token-Hash und den Aktivierungsstatus als WordPress-Option `cmsmanager_connector_settings`. `cmsmanager_connector_last_access` speichert den Zeitpunkt des letzten erfolgreichen Zugriffs. Der Connector mit Admin-Fallback hält zusätzlich eine Kopie der Update-Angebote in `cmsmanager_connector_admin_updates` für bis zu 24 Stunden vor. Diese Option enthält Versionsinformationen. WordPress verwaltet die regulären Update-Caches separat als Site-Transients `update_core`, `update_plugins` und `update_themes`.

@@ -30,6 +30,7 @@ const LAST_ACCESS = 'cmsmanager_connector_last_access';
 const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
 const LAST_UPDATE_SOURCE = 'cmsmanager_connector_last_update_source';
 const LAST_UPDATE_DIAGNOSTICS = 'cmsmanager_connector_last_update_diagnostics';
+const CHECKED_UPDATES_PREFIX = 'cmsmanager_connector_checked_';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
@@ -56,6 +57,11 @@ foreach (['update-core.php', 'plugins.php', 'themes.php'] as $screen) {
             captureAdminUpdates();
         }
     });
+}
+foreach (['wp_version_check' => 'update_core', 'wp_update_plugins' => 'update_plugins', 'wp_update_themes' => 'update_themes'] as $hook => $name) {
+    add_action($hook, static function () use ($name): void {
+        captureCheckedUpdates($name);
+    }, 100);
 }
 
 function settings(): array
@@ -132,6 +138,45 @@ function hasUpdateData(mixed $cache): bool
     return !empty($cache->updates) || !empty($cache->response) || !empty($cache->no_update);
 }
 
+function captureCheckedUpdates(string $name): void
+{
+    if (empty(settings()['enabled'])) {
+        return;
+    }
+    $cache = get_site_transient($name);
+    $checked = (int) ($cache->last_checked ?? 0);
+    $age = time() - $checked;
+    if (!hasUpdateData($cache) || $age < 0 || $age > DAY_IN_SECONDS) {
+        return;
+    }
+    // Keep only the fields used for status reporting. Update payloads can contain download URLs.
+    $summary = (object) ['last_checked' => $checked];
+    if ($name === 'update_core') {
+        $summary->version_checked = plainText($cache->version_checked ?? wp_get_wp_version());
+        $summary->updates = [];
+        foreach ((array) ($cache->updates ?? []) as $offer) {
+            if (is_object($offer) && in_array($offer->response ?? '', ['upgrade', 'latest'], true)) {
+                $summary->updates[] = (object) ['response' => $offer->response, 'current' => candidate($offer)];
+            }
+        }
+    } else {
+        $checkedVersions = (array) ($cache->checked ?? []);
+        foreach (['response', 'no_update'] as $field) {
+            $summary->$field = [];
+            foreach ((array) ($cache->$field ?? []) as $id => $offer) {
+                $version = $field === 'response' ? null : plainText($checkedVersions[$id] ?? null);
+                $summary->{$field}[$id] = (object) ['new_version' => candidate((object) $offer) ?? $version];
+            }
+        }
+    }
+
+    $option = CHECKED_UPDATES_PREFIX . $name;
+    $previous = get_option($option);
+    if ($checked >= (int) ($previous->last_checked ?? 0)) {
+        update_option($option, $summary, false);
+    }
+}
+
 function cacheSummary(mixed $cache): string
 {
     if ($cache === false || $cache === null) {
@@ -178,6 +223,16 @@ function updateCache(string $name, ?array &$storedGroups, array &$diagnostics): 
     }
     if (hasUpdateData($stored)) {
         $storedGroups[] = $name;
+        return $stored;
+    }
+
+    $snapshot = get_option(CHECKED_UPDATES_PREFIX . $name);
+    $diagnostics[$name]['check'] = cacheSummary($snapshot);
+    $checked = (int) ($snapshot->last_checked ?? 0);
+    $age = time() - $checked;
+    if (hasUpdateData($snapshot) && $age >= 0 && $age <= DAY_IN_SECONDS && $checked >= (int) ($stored->last_checked ?? 0)) {
+        $diagnostics[$name]['used_check'] = true;
+        return $snapshot;
     }
     return $stored;
 }
@@ -266,6 +321,9 @@ function status(): WP_REST_Response
         $labels = ['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'];
         $sources[] = 'Gespeicherter WordPress-Cache (' . implode(', ', array_intersect_key($labels, array_flip($storedGroups))) . ')';
     }
+    if (array_filter($diagnostics, static fn(array $group): bool => !empty($group['used_check']))) {
+        $sources[] = 'WordPress-Hintergrundprüfung';
+    }
     if ($usedAdmin) {
         $sources[] = 'Admin-Kopie';
     }
@@ -326,12 +384,12 @@ function adminPage(): void
             <details>
                 <summary>Cache-Diagnose der letzten Abfrage · <?php echo esc_html($diagnostics['at']); ?></summary>
                 <table class="widefat striped">
-                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th></tr></thead>
+                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th><th>Hintergrundprüfung</th></tr></thead>
                     <tbody>
                         <?php foreach (['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'] as $name => $label) : ?>
                             <tr>
                                 <th scope="row"><?php echo esc_html($label); ?></th>
-                                <?php foreach (['transient', 'object', 'option'] as $source) : ?>
+                                <?php foreach (['transient', 'object', 'option', 'check'] as $source) : ?>
                                     <td><?php echo esc_html($diagnostics['groups'][$name][$source] ?? 'Nicht geprüft'); ?></td>
                                 <?php endforeach; ?>
                             </tr>
