@@ -27,6 +27,7 @@ const VERSION = '1.0.0';
 const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
+const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
@@ -47,6 +48,13 @@ add_filter('rest_post_dispatch', static function (WP_REST_Response $response, $s
 add_action('admin_menu', static function (): void {
     add_options_page('CMSManager Connector', 'CMSManager Connector', 'manage_options', 'cmsmanager-connector', __NAMESPACE__ . '\\adminPage');
 });
+foreach (['update-core.php', 'plugins.php', 'themes.php'] as $screen) {
+    add_action('admin_footer-' . $screen, static function (): void {
+        if (current_user_can('manage_options') && !empty(settings()['enabled'])) {
+            captureAdminUpdates();
+        }
+    });
+}
 
 function settings(): array
 {
@@ -117,7 +125,7 @@ function extension(string $id, string $type, string $label, ?string $version, bo
         'version' => $version, 'active' => $active, 'latest_version' => $latest, 'update_available' => $available];
 }
 
-function status(): WP_REST_Response
+function inventory(): array
 {
     require_once ABSPATH . 'wp-admin/includes/plugin.php';
     $version = wp_get_wp_version();
@@ -133,19 +141,70 @@ function status(): WP_REST_Response
         $extensions[] = extension($slug, 'theme', (string) $theme->get('Name'), plainText($theme->get('Version')),
             $slug === get_stylesheet(), $themes);
     }
-    $now = time();
-    // Keep this separate from credential state so a read cannot overwrite a rotation.
-    if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
-        update_option(LAST_ACCESS, $now, false);
-    }
-    return new WP_REST_Response([
-        'api_version' => '1', 'connector_version' => VERSION, 'collected_at' => utc($now),
+    return [
+        'api_version' => '1', 'connector_version' => VERSION, 'collected_at' => utc(time()),
         'cms' => ['type' => 'wordpress', 'version' => $version, 'latest_version' => $latest, 'update_available' => $available],
         'system' => ['php_version' => PHP_VERSION], 'extensions' => $extensions,
         'update_cache' => ['core_checked_at' => utc((int) ($core->last_checked ?? 0)),
             'extensions_checked_at' => utc((int) ($plugins->last_checked ?? 0)),
             'themes_checked_at' => utc((int) ($themes->last_checked ?? 0))],
-    ]);
+    ];
+}
+
+function captureAdminUpdates(): int
+{
+    $inventory = inventory();
+    $offers = [];
+    foreach ($inventory['extensions'] as $row) {
+        if ($row['update_available'] === true && $row['version'] !== null) {
+            $offers[$row['type'] . ':' . $row['id']] = [
+                'version' => $row['version'], 'latest_version' => $row['latest_version'],
+            ];
+        }
+    }
+    $core = $inventory['cms']['update_available'] === true ? $inventory['cms'] : null;
+    update_option(ADMIN_UPDATES, [
+        'captured_at' => time(), 'cms' => $core, 'extensions' => $offers,
+        'update_cache' => $inventory['update_cache'],
+    ], false);
+    return count($offers) + (int) ($core !== null);
+}
+
+function withAdminUpdates(array $inventory, array $saved, int $now): array
+{
+    $age = $now - (int) ($saved['captured_at'] ?? 0);
+    if ($age < 0 || $age > DAY_IN_SECONDS) {
+        return $inventory;
+    }
+    $merge = static function (array $current, ?array $offer, string $category) use (&$inventory, $saved): array {
+        if ($current['update_available'] !== null || $offer === null || $current['version'] !== $offer['version']) {
+            return $current;
+        }
+        $checked = $inventory['update_cache'][$category];
+        if ($checked !== null && strtotime($checked) > (int) $saved['captured_at']) {
+            return $current;
+        }
+        $inventory['update_cache'][$category] ??= $saved['update_cache'][$category] ?? null;
+        return array_replace($current, ['latest_version' => $offer['latest_version'], 'update_available' => true]);
+    };
+    $inventory['cms'] = $merge($inventory['cms'], $saved['cms'] ?? null, 'core_checked_at');
+    foreach ($inventory['extensions'] as &$row) {
+        $category = $row['type'] === 'theme' ? 'themes_checked_at' : 'extensions_checked_at';
+        $row = $merge($row, $saved['extensions'][$row['type'] . ':' . $row['id']] ?? null, $category);
+    }
+    unset($row);
+    return $inventory;
+}
+
+function status(): WP_REST_Response
+{
+    $now = time();
+    $inventory = withAdminUpdates(inventory(), (array) get_option(ADMIN_UPDATES, []), $now);
+    // Keep this separate from credential state so a read cannot overwrite a rotation.
+    if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
+        update_option(LAST_ACCESS, $now, false);
+    }
+    return new WP_REST_Response($inventory);
 }
 
 function adminPage(): void
@@ -156,11 +215,15 @@ function adminPage(): void
     nocache_headers();
     $settings = settings();
     $plain = null;
+    $updateCount = null;
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         check_admin_referer('cmsmanager_connector_manage');
         $action = isset($_POST['cmsmanager_action']) && is_string($_POST['cmsmanager_action'])
             ? sanitize_key(wp_unslash($_POST['cmsmanager_action'])) : '';
         switch ($action) {
+            case 'capture_updates':
+                $updateCount = captureAdminUpdates();
+                break;
             case 'rotate':
                 $plain = newToken();
                 $settings['hash'] = tokenHash($plain);
@@ -184,6 +247,9 @@ function adminPage(): void
         <p>Connector <?php echo esc_html(VERSION); ?> · API v1 · <?php echo $enabled ? 'Aktiv' : 'Deaktiviert'; ?></p>
         <p>Endpunkt <code><?php echo esc_html(set_url_scheme(rest_url(ltrim(ROUTE, '/')), 'https')); ?></code></p>
         <p>Letzter erfolgreicher Zugriff <code><?php echo esc_html(utc((int) get_option(LAST_ACCESS, 0)) ?? 'Keiner'); ?></code></p>
+        <?php if ($updateCount !== null) : ?>
+            <p><?php echo esc_html($updateCount === 0 ? 'Der WordPress-Adminbereich lieferte dem Connector keine Update-Angebote.' : sprintf('%d Update-Angebote für CMSManager übernommen.', $updateCount)); ?></p>
+        <?php endif; ?>
         <?php if ($plain !== null) : ?>
             <p>Dieses Token wird einmal angezeigt. Kopiere es nach CMSManager.</p>
             <p><code><?php echo esc_html($plain); ?></code></p>
@@ -195,6 +261,7 @@ function adminPage(): void
                 <button class="button" name="cmsmanager_action" value="revoke" type="submit">Token widerrufen</button>
             <?php endif; ?>
             <button class="button" name="cmsmanager_action" value="<?php echo $enabled ? 'disable' : 'enable'; ?>" type="submit"><?php echo $enabled ? 'Deaktivieren' : 'Aktivieren'; ?></button>
+            <button class="button" name="cmsmanager_action" value="capture_updates" type="submit">Update-Daten übernehmen</button>
         </form>
     </div>
     <?php
