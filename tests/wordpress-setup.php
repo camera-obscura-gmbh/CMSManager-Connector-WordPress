@@ -13,3 +13,20 @@ if (is_wp_error($error)) {
     throw new RuntimeException($error->get_error_message());
 }
 update_option('cmsmanager_connector_settings', ['enabled' => true, 'hash' => hash('sha256', $token)], false);
+
+$now = time();
+set_site_transient('update_core', (object) [
+    'last_checked' => $now,
+    'updates' => [(object) ['response' => 'upgrade', 'current' => '99.1.0']],
+]);
+set_site_transient('update_plugins', (object) [
+    'last_checked' => $now,
+    'checked' => ['cmsmanager-connector/cmsmanager-connector.php' => '0.9.9'],
+    'response' => ['cmsmanager-connector/cmsmanager-connector.php' => (object) ['new_version' => '1.0.8']],
+    'no_update' => [],
+]);
+$theme = get_stylesheet();
+set_site_transient('update_themes', (object) [
+    'last_checked' => $now,
+    'response' => [$theme => ['new_version' => '99.2.0']],
+]);

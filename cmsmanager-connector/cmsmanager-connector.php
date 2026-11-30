@@ -70,7 +70,7 @@ function candidate(object $update): ?string
 
 function coreUpdate(string $version, mixed $cache): array
 {
-    if (($cache->version_checked ?? null) !== $version || !is_array($cache->updates ?? null)) {
+    if (!is_array($cache->updates ?? null)) {
         return [null, null];
     }
     $best = null;
@@ -83,7 +83,8 @@ function coreUpdate(string $version, mixed $cache): array
         if (($update->response ?? null) === 'upgrade' && $next && version_compare($next, $version, '>')
             && ($best === null || version_compare($next, $best, '>'))) {
             $best = $next;
-        } elseif (($update->response ?? null) === 'latest' && $next === $version) {
+        } elseif (($update->response ?? null) === 'latest' && $next === $version
+            && ($cache->version_checked ?? $version) === $version) {
             $latest = true;
         }
     }
@@ -94,14 +95,21 @@ function extension(string $id, string $type, string $label, ?string $version, bo
 {
     $latest = null;
     $available = null;
-    if ($version !== null && (string) ($cache->checked[$id] ?? '') === $version) {
-        $update = (object) ($cache->response[$id] ?? []);
-        $next = candidate($update);
-        if ($next !== null && version_compare($next, $version, '>')) {
+    $offers = (array) ($cache->response ?? []);
+    $checked = (array) ($cache->checked ?? []);
+    $noUpdate = (array) ($cache->no_update ?? []);
+    if (isset($offers[$id])) {
+        $next = candidate((object) $offers[$id]);
+        // WordPress shows an explicit offer by extension ID, even without matching "checked" metadata.
+        // Compare with the installed version so a stale offer cannot report an update after installation.
+        if ($next !== null && ($version === null || version_compare($next, $version, '>'))) {
             $latest = $next;
             $available = true;
-        } elseif (isset($cache->no_update[$id])) {
-            $latest = candidate((object) $cache->no_update[$id]) ?? $version;
+        }
+    } elseif ($version !== null && isset($noUpdate[$id])) {
+        $knownVersion = candidate((object) $noUpdate[$id]);
+        if ($knownVersion === $version || ($knownVersion === null && (string) ($checked[$id] ?? '') === $version)) {
+            $latest = $version;
             $available = false;
         }
     }
