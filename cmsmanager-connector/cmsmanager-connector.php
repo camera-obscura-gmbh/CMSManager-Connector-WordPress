@@ -1,0 +1,193 @@
+<?php
+/**
+ * Plugin Name: CMSManager Connector
+ * Description: Read-only CMS and extension inventory for CMSManager.
+ * Version: 1.0.0
+ * Requires at least: 7.1
+ * Requires PHP: 8.3
+ * License: GPL-2.0-or-later
+ */
+declare(strict_types=1);
+
+namespace CMSManager\WordPress;
+
+use WP_Error;
+use WP_REST_Request;
+use WP_REST_Response;
+use function CMSManager\ConnectorV1\authorize;
+use function CMSManager\ConnectorV1\newToken;
+use function CMSManager\ConnectorV1\plainText;
+use function CMSManager\ConnectorV1\tokenHash;
+use function CMSManager\ConnectorV1\utc;
+
+defined('ABSPATH') || exit;
+require_once __DIR__ . '/connector-v1.php';
+
+const VERSION = '1.0.0';
+const ROUTE = '/cmsmanager/v1/status';
+const SETTINGS = 'cmsmanager_connector_settings';
+const LAST_ACCESS = 'cmsmanager_connector_last_access';
+
+add_action('rest_api_init', static function (): void {
+    register_rest_route('cmsmanager/v1', '/status', [
+        'methods' => 'GET',
+        'permission_callback' => __NAMESPACE__ . '\\permission',
+        'callback' => __NAMESPACE__ . '\\status',
+    ]);
+});
+add_filter('rest_post_dispatch', static function (WP_REST_Response $response, $server, WP_REST_Request $request): WP_REST_Response {
+    if ($request->get_route() === ROUTE) {
+        $response->header('Cache-Control', 'no-store, private');
+        if ($response->get_status() === 429) {
+            $response->header('Retry-After', '60');
+        }
+    }
+    return $response;
+}, 10, 3);
+add_action('admin_menu', static function (): void {
+    add_options_page('CMSManager Connector', 'CMSManager Connector', 'manage_options', 'cmsmanager-connector', __NAMESPACE__ . '\\adminPage');
+});
+
+function settings(): array
+{
+    return (array) get_option(SETTINGS, []);
+}
+
+function permission(WP_REST_Request $request): bool|WP_Error
+{
+    $settings = settings();
+    [$code, $error, $message] = authorize(
+        is_ssl(), (bool) ($settings['enabled'] ?? false), (string) ($settings['hash'] ?? ''),
+        (string) $request->get_header('authorization'), wp_salt('auth'), (string) ($_SERVER['REMOTE_ADDR'] ?? '')
+    );
+    return $code === 200 ? true : new WP_Error($error, $message, ['status' => $code]);
+}
+
+function candidate(object $update): ?string
+{
+    return plainText($update->new_version ?? $update->version ?? $update->current ?? null);
+}
+
+function coreUpdate(string $version, mixed $cache): array
+{
+    if (($cache->version_checked ?? null) !== $version || !is_array($cache->updates ?? null)) {
+        return [null, null];
+    }
+    $best = null;
+    $latest = false;
+    foreach ($cache->updates as $update) {
+        if (!is_object($update)) {
+            continue;
+        }
+        $next = candidate($update);
+        if (($update->response ?? null) === 'upgrade' && $next && version_compare($next, $version, '>')
+            && ($best === null || version_compare($next, $best, '>'))) {
+            $best = $next;
+        } elseif (($update->response ?? null) === 'latest' && $next === $version) {
+            $latest = true;
+        }
+    }
+    return $best !== null ? [$best, true] : ($latest ? [$version, false] : [null, null]);
+}
+
+function extension(string $id, string $type, string $label, ?string $version, bool $active, mixed $cache): array
+{
+    $latest = null;
+    $available = null;
+    if ($version !== null && (string) ($cache->checked[$id] ?? '') === $version) {
+        $update = (object) ($cache->response[$id] ?? []);
+        $next = candidate($update);
+        if ($next !== null && version_compare($next, $version, '>')) {
+            $latest = $next;
+            $available = true;
+        } elseif (isset($cache->no_update[$id])) {
+            $latest = candidate((object) $cache->no_update[$id]) ?? $version;
+            $available = false;
+        }
+    }
+    return ['id' => hash('sha256', $id), 'type' => $type, 'name' => plainText($label, 255) ?? $type,
+        'version' => $version, 'active' => $active, 'latest_version' => $latest, 'update_available' => $available];
+}
+
+function status(): WP_REST_Response
+{
+    require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    $version = wp_get_wp_version();
+    $core = get_site_transient('update_core');
+    $plugins = get_site_transient('update_plugins');
+    $themes = get_site_transient('update_themes');
+    [$latest, $available] = coreUpdate($version, $core);
+    $extensions = [];
+    foreach (get_plugins() as $file => $plugin) {
+        $extensions[] = extension($file, 'plugin', (string) $plugin['Name'], plainText($plugin['Version']), is_plugin_active($file), $plugins);
+    }
+    foreach (wp_get_themes() as $slug => $theme) {
+        $extensions[] = extension($slug, 'theme', (string) $theme->get('Name'), plainText($theme->get('Version')),
+            $slug === get_stylesheet(), $themes);
+    }
+    $now = time();
+    // Keep this separate from credential state so a read cannot overwrite a rotation.
+    if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
+        update_option(LAST_ACCESS, $now, false);
+    }
+    return new WP_REST_Response([
+        'api_version' => '1', 'connector_version' => VERSION, 'collected_at' => utc($now),
+        'cms' => ['type' => 'wordpress', 'version' => $version, 'latest_version' => $latest, 'update_available' => $available],
+        'system' => ['php_version' => PHP_VERSION], 'extensions' => $extensions,
+        'update_cache' => ['core_checked_at' => utc((int) ($core->last_checked ?? 0)),
+            'extensions_checked_at' => utc((int) ($plugins->last_checked ?? 0)),
+            'themes_checked_at' => utc((int) ($themes->last_checked ?? 0))],
+    ]);
+}
+
+function adminPage(): void
+{
+    if (!current_user_can('manage_options')) {
+        wp_die('Keine Berechtigung.', '', ['response' => 403]);
+    }
+    nocache_headers();
+    $settings = settings();
+    $plain = null;
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        check_admin_referer('cmsmanager_connector_manage');
+        $action = isset($_POST['cmsmanager_action']) && is_string($_POST['cmsmanager_action'])
+            ? sanitize_key(wp_unslash($_POST['cmsmanager_action'])) : '';
+        switch ($action) {
+            case 'rotate':
+                $plain = newToken();
+                $settings['hash'] = tokenHash($plain);
+                break;
+            case 'revoke':
+                unset($settings['hash']);
+                break;
+            case 'enable':
+            case 'disable':
+                $settings['enabled'] = $action === 'enable';
+                break;
+            default:
+                wp_die('Unbekannte Aktion.', '', ['response' => 400]);
+        }
+        update_option(SETTINGS, $settings, false);
+    }
+    $enabled = (bool) ($settings['enabled'] ?? false);
+    ?>
+    <div class="wrap">
+        <h1>CMSManager Connector</h1>
+        <p>Connector <?php echo esc_html(VERSION); ?> · API v1 · <?php echo $enabled ? 'Aktiv' : 'Deaktiviert'; ?></p>
+        <p>Endpunkt <code><?php echo esc_html(set_url_scheme(rest_url(ltrim(ROUTE, '/')), 'https')); ?></code></p>
+        <p>Letzter erfolgreicher Zugriff <code><?php echo esc_html(utc((int) get_option(LAST_ACCESS, 0)) ?? 'Keiner'); ?></code></p>
+        <?php if ($plain !== null) : ?>
+            <p>Dieses Token wird einmal angezeigt. Kopiere es nach CMSManager.</p>
+            <p><code><?php echo esc_html($plain); ?></code></p>
+        <?php endif; ?>
+        <form method="post" action="<?php echo esc_url(admin_url('options-general.php?page=cmsmanager-connector')); ?>">
+            <?php wp_nonce_field('cmsmanager_connector_manage'); ?>
+            <button class="button button-primary" name="cmsmanager_action" value="rotate" type="submit"><?php echo empty($settings['hash']) ? 'Token erzeugen' : 'Token ersetzen'; ?></button>
+            <?php if (!empty($settings['hash'])) : ?>
+                <button class="button" name="cmsmanager_action" value="revoke" type="submit">Token widerrufen</button>
+            <?php endif; ?>
+            <button class="button" name="cmsmanager_action" value="<?php echo $enabled ? 'disable' : 'enable'; ?>" type="submit"><?php echo $enabled ? 'Deaktivieren' : 'Aktivieren'; ?></button>
+        </form>
+    </div>
+    <?php
+}

@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:cmsmanager:connector-status:v1",
+  "type": "object",
+  "required": ["api_version", "connector_version", "collected_at", "cms", "system", "extensions", "update_cache"],
+  "properties": {
+    "api_version": { "const": "1" },
+    "connector_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$", "maxLength": 64 },
+    "collected_at": { "$ref": "#/definitions/utc" },
+    "cms": {
+      "type": "object",
+      "required": ["type", "version", "latest_version", "update_available"],
+      "properties": {
+        "type": { "enum": ["wordpress", "joomla"] },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "latest_version": { "$ref": "#/definitions/version" },
+        "update_available": { "type": ["boolean", "null"] }
+      }
+    },
+    "system": {
+      "type": "object",
+      "required": ["php_version"],
+      "properties": { "php_version": { "type": "string", "minLength": 1, "maxLength": 128 } }
+    },
+    "extensions": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "name", "version", "active", "latest_version", "update_available"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "type": { "enum": ["plugin", "theme", "component", "module", "package", "template"] },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "version": { "$ref": "#/definitions/version" },
+          "active": { "type": ["boolean", "null"] },
+          "latest_version": { "$ref": "#/definitions/version" },
+          "update_available": { "type": ["boolean", "null"] }
+        }
+      }
+    },
+    "update_cache": {
+      "type": "object",
+      "required": ["core_checked_at", "extensions_checked_at", "themes_checked_at"],
+      "properties": {
+        "core_checked_at": { "$ref": "#/definitions/optional_utc" },
+        "extensions_checked_at": { "$ref": "#/definitions/optional_utc" },
+        "themes_checked_at": { "$ref": "#/definitions/optional_utc" }
+      }
+    }
+  },
+  "definitions": {
+    "version": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+    "utc": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "optional_utc": { "anyOf": [{ "$ref": "#/definitions/utc" }, { "type": "null" }] }
+  }
+}
