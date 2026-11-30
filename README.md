@@ -10,7 +10,7 @@ WordPress muss die Verbindung als HTTPS erkennen. Der Webserver muss den `Author
 
 Wenn Angebote nur im WordPress-Adminbereich sichtbar sind, öffne dort **Dashboard → Aktualisierungen** oder **Plugins**. Der Connector übernimmt in diesen Ansichten die bereits sichtbaren Daten. Unter **Einstellungen → CMSManager Connector → Update-Daten übernehmen** kannst du außerdem sehen, wie viele Angebote in dieser Ansicht vorliegen. Die Kopie gilt für bis zu 24 Stunden und nur für die jeweils installierte Version. Anschließend wählst du in CMSManager **Jetzt abfragen**.
 
-Wenn WordPress bei einer Connector-Abfrage leere Update-Transients liefert, liest der Connector zusätzlich den dahinterliegenden WordPress-Cache. **Update-Quelle der letzten Abfrage** im Connector-Menü zeigt, ob dabei der gespeicherte WordPress-Cache oder die Admin-Kopie genutzt wurde.
+Wenn WordPress bei einer Connector-Abfrage leere Update-Transients liefert, prüft der Connector den Objekt-Cache und die WordPress-Site-Optionen über die WordPress-API. Bei aktivem externem Objekt-Cache berücksichtigt er Site-Optionen nur, wenn der gespeicherte Prüfzeitpunkt höchstens 24 Stunden zurückliegt und mindestens so aktuell ist wie der sichtbare Cache-Stand. **Update-Quelle der letzten Abfrage** im Connector-Menü zeigt, ob dabei der gespeicherte WordPress-Cache oder die Admin-Kopie genutzt wurde.
 
 ## Daten auf der WordPress-Seite
 

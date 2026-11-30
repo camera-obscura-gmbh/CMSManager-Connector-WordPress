@@ -126,23 +126,38 @@ function extension(string $id, string $type, string $label, ?string $version, bo
         'version' => $version, 'active' => $active, 'latest_version' => $latest, 'update_available' => $available];
 }
 
+function hasUpdateData(mixed $cache): bool
+{
+    return !empty($cache->updates) || !empty($cache->response) || !empty($cache->no_update);
+}
+
 function updateCache(string $name, ?array &$storedGroups): mixed
 {
     $visible = get_site_transient($name);
-    if ($storedGroups === null || wp_installing() || !empty($visible->updates)
-        || !empty($visible->response) || !empty($visible->no_update)) {
+    if ($storedGroups === null || wp_installing() || hasUpdateData($visible)) {
         return $visible;
     }
 
-    // Some installations expose an empty transient to REST requests even
-    // when the same WordPress cache still holds the update data.
-    $stored = wp_using_ext_object_cache()
-        ? wp_cache_get($name, 'site-transient')
-        : get_site_option('_site_transient_' . $name);
-    if (!is_object($stored) || (int) ($stored->last_checked ?? 0) < (int) ($visible->last_checked ?? 0)) {
-        return $visible;
+    $hasExternalCache = wp_using_ext_object_cache();
+    $stored = $visible;
+    if ($hasExternalCache) {
+        $cached = wp_cache_get($name, 'site-transient');
+        if (is_object($cached) && (int) ($cached->last_checked ?? 0) >= (int) ($stored->last_checked ?? 0)) {
+            $stored = $cached;
+        }
     }
-    if (!empty($stored->updates) || !empty($stored->response) || !empty($stored->no_update)) {
+
+    if (!hasUpdateData($stored)) {
+        // A drop-in can keep transients in site options even while the external cache is active.
+        $option = get_site_option('_site_transient_' . $name);
+        $checked = (int) ($option->last_checked ?? 0);
+        // When an external cache is active, site options can also be leftovers from before it was enabled.
+        if (is_object($option) && $checked >= (int) ($stored->last_checked ?? 0)
+            && (!$hasExternalCache || $checked >= time() - DAY_IN_SECONDS)) {
+            $stored = $option;
+        }
+    }
+    if (hasUpdateData($stored)) {
         $storedGroups[] = $name;
     }
     return $stored;
