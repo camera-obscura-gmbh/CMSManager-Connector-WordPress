@@ -14,6 +14,8 @@ if (is_wp_error($error)) {
 }
 update_option('cmsmanager_connector_settings', ['enabled' => true, 'hash' => hash('sha256', $token)], false);
 
+// Persist the synthetic update cache across the installer and the HTTP test processes.
+wp_installing(false);
 $now = time();
 set_site_transient('update_core', (object) [
     'last_checked' => $now,
