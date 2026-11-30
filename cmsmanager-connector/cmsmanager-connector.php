@@ -28,6 +28,7 @@ const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
 const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
+const LAST_UPDATE_SOURCE = 'cmsmanager_connector_last_update_source';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
@@ -125,13 +126,35 @@ function extension(string $id, string $type, string $label, ?string $version, bo
         'version' => $version, 'active' => $active, 'latest_version' => $latest, 'update_available' => $available];
 }
 
-function inventory(): array
+function updateCache(string $name, ?array &$storedGroups): mixed
+{
+    $visible = get_site_transient($name);
+    if ($storedGroups === null || wp_installing() || !empty($visible->updates)
+        || !empty($visible->response) || !empty($visible->no_update)) {
+        return $visible;
+    }
+
+    // Some installations expose an empty transient to REST requests even
+    // when the same WordPress cache still holds the update data.
+    $stored = wp_using_ext_object_cache()
+        ? wp_cache_get($name, 'site-transient')
+        : get_site_option('_site_transient_' . $name);
+    if (!is_object($stored) || (int) ($stored->last_checked ?? 0) < (int) ($visible->last_checked ?? 0)) {
+        return $visible;
+    }
+    if (!empty($stored->updates) || !empty($stored->response) || !empty($stored->no_update)) {
+        $storedGroups[] = $name;
+    }
+    return $stored;
+}
+
+function inventory(?array &$storedGroups = null): array
 {
     require_once ABSPATH . 'wp-admin/includes/plugin.php';
     $version = wp_get_wp_version();
-    $core = get_site_transient('update_core');
-    $plugins = get_site_transient('update_plugins');
-    $themes = get_site_transient('update_themes');
+    $core = updateCache('update_core', $storedGroups);
+    $plugins = updateCache('update_plugins', $storedGroups);
+    $themes = updateCache('update_themes', $storedGroups);
     [$latest, $available] = coreUpdate($version, $core);
     $extensions = [];
     foreach (get_plugins() as $file => $plugin) {
@@ -170,13 +193,13 @@ function captureAdminUpdates(): int
     return count($offers) + (int) ($core !== null);
 }
 
-function withAdminUpdates(array $inventory, array $saved, int $now): array
+function withAdminUpdates(array $inventory, array $saved, int $now, bool &$usedAdmin = false): array
 {
     $age = $now - (int) ($saved['captured_at'] ?? 0);
     if ($age < 0 || $age > DAY_IN_SECONDS) {
         return $inventory;
     }
-    $merge = static function (array $current, ?array $offer, string $category) use (&$inventory, $saved): array {
+    $merge = static function (array $current, ?array $offer, string $category) use (&$inventory, &$usedAdmin, $saved): array {
         if ($current['update_available'] !== null || $offer === null || $current['version'] !== $offer['version']) {
             return $current;
         }
@@ -185,6 +208,7 @@ function withAdminUpdates(array $inventory, array $saved, int $now): array
             return $current;
         }
         $inventory['update_cache'][$category] ??= $saved['update_cache'][$category] ?? null;
+        $usedAdmin = true;
         return array_replace($current, ['latest_version' => $offer['latest_version'], 'update_available' => true]);
     };
     $inventory['cms'] = $merge($inventory['cms'], $saved['cms'] ?? null, 'core_checked_at');
@@ -199,7 +223,18 @@ function withAdminUpdates(array $inventory, array $saved, int $now): array
 function status(): WP_REST_Response
 {
     $now = time();
-    $inventory = withAdminUpdates(inventory(), (array) get_option(ADMIN_UPDATES, []), $now);
+    $storedGroups = [];
+    $usedAdmin = false;
+    $inventory = withAdminUpdates(inventory($storedGroups), (array) get_option(ADMIN_UPDATES, []), $now, $usedAdmin);
+    $sources = [];
+    if ($storedGroups) {
+        $labels = ['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'];
+        $sources[] = 'Gespeicherter WordPress-Cache (' . implode(', ', array_intersect_key($labels, array_flip($storedGroups))) . ')';
+    }
+    if ($usedAdmin) {
+        $sources[] = 'Admin-Kopie';
+    }
+    update_option(LAST_UPDATE_SOURCE, $sources ? implode(' · ', $sources) : 'Regulärer WordPress-Cache', false);
     // Keep this separate from credential state so a read cannot overwrite a rotation.
     if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
         update_option(LAST_ACCESS, $now, false);
@@ -247,6 +282,7 @@ function adminPage(): void
         <p>Connector <?php echo esc_html(VERSION); ?> · API v1 · <?php echo $enabled ? 'Aktiv' : 'Deaktiviert'; ?></p>
         <p>Endpunkt <code><?php echo esc_html(set_url_scheme(rest_url(ltrim(ROUTE, '/')), 'https')); ?></code></p>
         <p>Letzter erfolgreicher Zugriff <code><?php echo esc_html(utc((int) get_option(LAST_ACCESS, 0)) ?? 'Keiner'); ?></code></p>
+        <p>Update-Quelle der letzten Abfrage <code><?php echo esc_html((string) get_option(LAST_UPDATE_SOURCE, 'Noch nicht erfasst')); ?></code></p>
         <?php if ($updateCount !== null) : ?>
             <p><?php echo esc_html($updateCount === 0 ? 'Der WordPress-Adminbereich lieferte dem Connector keine Update-Angebote.' : sprintf('%d Update-Angebote für CMSManager übernommen.', $updateCount)); ?></p>
         <?php endif; ?>

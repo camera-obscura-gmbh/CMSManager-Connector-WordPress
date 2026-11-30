@@ -10,6 +10,8 @@ WordPress muss die Verbindung als HTTPS erkennen. Der Webserver muss den `Author
 
 Wenn Angebote nur im WordPress-Adminbereich sichtbar sind, öffne dort **Dashboard → Aktualisierungen** oder **Plugins**. Der Connector übernimmt in diesen Ansichten die bereits sichtbaren Daten. Unter **Einstellungen → CMSManager Connector → Update-Daten übernehmen** kannst du außerdem sehen, wie viele Angebote in dieser Ansicht vorliegen. Die Kopie gilt für bis zu 24 Stunden und nur für die jeweils installierte Version. Anschließend wählst du in CMSManager **Jetzt abfragen**.
 
+Wenn WordPress bei einer Connector-Abfrage leere Update-Transients liefert, liest der Connector zusätzlich den dahinterliegenden WordPress-Cache. **Update-Quelle der letzten Abfrage** im Connector-Menü zeigt, ob dabei der gespeicherte WordPress-Cache oder die Admin-Kopie genutzt wurde.
+
 ## Daten auf der WordPress-Seite
 
 Der Connector speichert den Token-Hash und den Aktivierungsstatus als WordPress-Option `cmsmanager_connector_settings`. `cmsmanager_connector_last_access` speichert den Zeitpunkt des letzten erfolgreichen Zugriffs. Der Connector mit Admin-Fallback hält zusätzlich eine Kopie der Update-Angebote in `cmsmanager_connector_admin_updates` für bis zu 24 Stunden vor. Diese Option enthält Versionsinformationen. WordPress verwaltet die regulären Update-Caches separat als Site-Transients `update_core`, `update_plugins` und `update_themes`.
