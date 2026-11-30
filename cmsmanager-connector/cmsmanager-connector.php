@@ -29,6 +29,7 @@ const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
 const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
 const LAST_UPDATE_SOURCE = 'cmsmanager_connector_last_update_source';
+const LAST_UPDATE_DIAGNOSTICS = 'cmsmanager_connector_last_update_diagnostics';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
@@ -131,17 +132,34 @@ function hasUpdateData(mixed $cache): bool
     return !empty($cache->updates) || !empty($cache->response) || !empty($cache->no_update);
 }
 
-function updateCache(string $name, ?array &$storedGroups): mixed
+function cacheSummary(mixed $cache): string
+{
+    if ($cache === false || $cache === null) {
+        return 'Fehlt';
+    }
+    $checked = utc((int) ($cache->last_checked ?? 0)) ?? 'unbekannt';
+    $results = !empty($cache->updates)
+        ? sprintf('Prüfresultate: %d', count((array) $cache->updates))
+        : sprintf('Angebote: %d · Ohne Update: %d', count((array) ($cache->response ?? [])), count((array) ($cache->no_update ?? [])));
+    return sprintf('%s · Prüfzeitpunkt: %s', $results, $checked);
+}
+
+function updateCache(string $name, ?array &$storedGroups, array &$diagnostics): mixed
 {
     $visible = get_site_transient($name);
-    if ($storedGroups === null || wp_installing() || hasUpdateData($visible)) {
+    if ($storedGroups === null || wp_installing()) {
         return $visible;
     }
 
+    $diagnostics[$name] = ['transient' => cacheSummary($visible)];
+    if (hasUpdateData($visible)) {
+        return $visible;
+    }
     $hasExternalCache = wp_using_ext_object_cache();
     $stored = $visible;
     if ($hasExternalCache) {
         $cached = wp_cache_get($name, 'site-transient');
+        $diagnostics[$name]['object'] = cacheSummary($cached);
         if (is_object($cached) && (int) ($cached->last_checked ?? 0) >= (int) ($stored->last_checked ?? 0)) {
             $stored = $cached;
         }
@@ -150,6 +168,7 @@ function updateCache(string $name, ?array &$storedGroups): mixed
     if (!hasUpdateData($stored)) {
         // A drop-in can keep transients in site options even while the external cache is active.
         $option = get_site_option('_site_transient_' . $name);
+        $diagnostics[$name]['option'] = cacheSummary($option);
         $checked = (int) ($option->last_checked ?? 0);
         // When an external cache is active, site options can also be leftovers from before it was enabled.
         if (is_object($option) && $checked >= (int) ($stored->last_checked ?? 0)
@@ -163,13 +182,13 @@ function updateCache(string $name, ?array &$storedGroups): mixed
     return $stored;
 }
 
-function inventory(?array &$storedGroups = null): array
+function inventory(?array &$storedGroups = null, array &$diagnostics = []): array
 {
     require_once ABSPATH . 'wp-admin/includes/plugin.php';
     $version = wp_get_wp_version();
-    $core = updateCache('update_core', $storedGroups);
-    $plugins = updateCache('update_plugins', $storedGroups);
-    $themes = updateCache('update_themes', $storedGroups);
+    $core = updateCache('update_core', $storedGroups, $diagnostics);
+    $plugins = updateCache('update_plugins', $storedGroups, $diagnostics);
+    $themes = updateCache('update_themes', $storedGroups, $diagnostics);
     [$latest, $available] = coreUpdate($version, $core);
     $extensions = [];
     foreach (get_plugins() as $file => $plugin) {
@@ -239,8 +258,9 @@ function status(): WP_REST_Response
 {
     $now = time();
     $storedGroups = [];
+    $diagnostics = [];
     $usedAdmin = false;
-    $inventory = withAdminUpdates(inventory($storedGroups), (array) get_option(ADMIN_UPDATES, []), $now, $usedAdmin);
+    $inventory = withAdminUpdates(inventory($storedGroups, $diagnostics), (array) get_option(ADMIN_UPDATES, []), $now, $usedAdmin);
     $sources = [];
     if ($storedGroups) {
         $labels = ['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'];
@@ -249,7 +269,9 @@ function status(): WP_REST_Response
     if ($usedAdmin) {
         $sources[] = 'Admin-Kopie';
     }
-    update_option(LAST_UPDATE_SOURCE, $sources ? implode(' · ', $sources) : 'Regulärer WordPress-Cache', false);
+    $source = $sources ? implode(' · ', $sources) : 'Regulärer WordPress-Cache';
+    update_option(LAST_UPDATE_SOURCE, $source, false);
+    update_option(LAST_UPDATE_DIAGNOSTICS, ['at' => utc($now), 'source' => $source, 'groups' => $diagnostics], false);
     // Keep this separate from credential state so a read cannot overwrite a rotation.
     if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
         update_option(LAST_ACCESS, $now, false);
@@ -291,13 +313,33 @@ function adminPage(): void
         update_option(SETTINGS, $settings, false);
     }
     $enabled = (bool) ($settings['enabled'] ?? false);
+    $diagnostics = (array) get_option(LAST_UPDATE_DIAGNOSTICS, []);
+    $source = $diagnostics['source'] ?? (string) get_option(LAST_UPDATE_SOURCE, 'Noch nicht erfasst');
     ?>
     <div class="wrap">
         <h1>CMSManager Connector</h1>
         <p>Connector <?php echo esc_html(VERSION); ?> · API v1 · <?php echo $enabled ? 'Aktiv' : 'Deaktiviert'; ?></p>
         <p>Endpunkt <code><?php echo esc_html(set_url_scheme(rest_url(ltrim(ROUTE, '/')), 'https')); ?></code></p>
         <p>Letzter erfolgreicher Zugriff <code><?php echo esc_html(utc((int) get_option(LAST_ACCESS, 0)) ?? 'Keiner'); ?></code></p>
-        <p>Update-Quelle der letzten Abfrage <code><?php echo esc_html((string) get_option(LAST_UPDATE_SOURCE, 'Noch nicht erfasst')); ?></code></p>
+        <p>Update-Quelle der letzten Abfrage <code><?php echo esc_html($source); ?></code></p>
+        <?php if (!empty($diagnostics['groups'])) : ?>
+            <details>
+                <summary>Cache-Diagnose der letzten Abfrage · <?php echo esc_html($diagnostics['at']); ?></summary>
+                <table class="widefat striped">
+                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th></tr></thead>
+                    <tbody>
+                        <?php foreach (['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'] as $name => $label) : ?>
+                            <tr>
+                                <th scope="row"><?php echo esc_html($label); ?></th>
+                                <?php foreach (['transient', 'object', 'option'] as $source) : ?>
+                                    <td><?php echo esc_html($diagnostics['groups'][$name][$source] ?? 'Nicht geprüft'); ?></td>
+                                <?php endforeach; ?>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </details>
+        <?php endif; ?>
         <?php if ($updateCount !== null) : ?>
             <p><?php echo esc_html($updateCount === 0 ? 'Der WordPress-Adminbereich lieferte dem Connector keine Update-Angebote.' : sprintf('%d Update-Angebote für CMSManager übernommen.', $updateCount)); ?></p>
         <?php endif; ?>
