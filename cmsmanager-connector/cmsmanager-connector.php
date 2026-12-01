@@ -354,13 +354,13 @@ function captureAdminUpdates(): int
     return count($offers) + (int) ($core !== null);
 }
 
-function withAdminUpdates(array $inventory, array $saved, int $now, bool &$usedAdmin = false): array
+function withAdminUpdates(array $inventory, array $saved, int $now, array &$adminOffers): array
 {
     $age = $now - (int) ($saved['captured_at'] ?? 0);
     if ($age < 0 || $age > DAY_IN_SECONDS) {
         return $inventory;
     }
-    $merge = static function (array $current, ?array $offer, string $category) use (&$inventory, &$usedAdmin, $saved): array {
+    $merge = static function (array $current, ?array $offer, string $category) use (&$inventory, &$adminOffers, $saved): array {
         if ($current['update_available'] !== null || $offer === null || $current['version'] !== $offer['version']) {
             return $current;
         }
@@ -369,7 +369,10 @@ function withAdminUpdates(array $inventory, array $saved, int $now, bool &$usedA
             return $current;
         }
         $inventory['update_cache'][$category] ??= $saved['update_cache'][$category] ?? null;
-        $usedAdmin = true;
+        $adminOffers[] = [
+            'type' => $current['type'], 'name' => $current['name'] ?? 'WordPress',
+            'version' => $current['version'], 'latest_version' => $offer['latest_version'],
+        ];
         return array_replace($current, ['latest_version' => $offer['latest_version'], 'update_available' => true]);
     };
     $inventory['cms'] = $merge($inventory['cms'], $saved['cms'] ?? null, 'core_checked_at');
@@ -386,8 +389,8 @@ function status(): WP_REST_Response
     $now = time();
     $storedGroups = [];
     $diagnostics = [];
-    $usedAdmin = false;
-    $inventory = withAdminUpdates(inventory($storedGroups, $diagnostics), (array) get_option(ADMIN_UPDATES, []), $now, $usedAdmin);
+    $adminOffers = [];
+    $inventory = withAdminUpdates(inventory($storedGroups, $diagnostics), (array) get_option(ADMIN_UPDATES, []), $now, $adminOffers);
     $sources = [];
     $storedGroups = array_filter($storedGroups, static fn(string $name): bool => empty($diagnostics[$name]['used_check']));
     if ($storedGroups) {
@@ -401,12 +404,14 @@ function status(): WP_REST_Response
     if (in_array('background', $checks, true)) {
         $sources[] = 'WordPress-Hintergrundprüfung';
     }
-    if ($usedAdmin) {
+    if ($adminOffers) {
         $sources[] = 'Admin-Kopie';
     }
     $source = $sources ? implode(' · ', $sources) : 'Regulärer WordPress-Cache';
     update_option(LAST_UPDATE_SOURCE, $source, false);
-    update_option(LAST_UPDATE_DIAGNOSTICS, ['at' => utc($now), 'source' => $source, 'groups' => $diagnostics], false);
+    update_option(LAST_UPDATE_DIAGNOSTICS, [
+        'at' => utc($now), 'source' => $source, 'groups' => $diagnostics, 'admin_offers' => $adminOffers,
+    ], false);
     // Keep this separate from credential state so a read cannot overwrite a rotation.
     if ((int) get_option(LAST_ACCESS, 0) < $now - 60) {
         update_option(LAST_ACCESS, $now, false);
@@ -473,6 +478,15 @@ function adminPage(): void
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                <?php if (!empty($diagnostics['admin_offers'])) : ?>
+                    <h2>Aus der Admin-Kopie ergänzte Angebote</h2>
+                    <ul>
+                        <?php foreach ($diagnostics['admin_offers'] as $offer) : ?>
+                            <?php $type = ['wordpress' => 'CMS', 'plugin' => 'Plugin', 'theme' => 'Theme'][$offer['type']]; ?>
+                            <li><?php echo esc_html(sprintf('%s · %s · %s → %s', $type, $offer['name'], $offer['version'], $offer['latest_version'])); ?></li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
             </details>
         <?php endif; ?>
         <?php if ($updateCount !== null) : ?>
