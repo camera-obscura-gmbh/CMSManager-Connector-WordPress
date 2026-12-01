@@ -237,7 +237,7 @@ function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mi
     $now = time();
     $storedChecked = (int) ($stored->last_checked ?? 0);
     $hasStoredResults = hasUpdateData($stored);
-    if ($hasStoredResults && ($name === 'update_core' || $storedChecked > $now - 12 * HOUR_IN_SECONDS)) {
+    if ($hasStoredResults && $storedChecked > $now - 12 * HOUR_IN_SECONDS && $storedChecked <= $now) {
         return $stored;
     }
     $snapshot = get_option(CHECKED_UPDATES_PREFIX . $name);
@@ -252,7 +252,7 @@ function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mi
     return $stored;
 }
 
-function refreshExtensionUpdates(string $name, callable $check, mixed $cache, int $deadline, array &$diagnostics): mixed
+function refreshUpdateCache(string $name, callable $check, mixed $cache, int $deadline, array &$diagnostics): mixed
 {
     $now = time();
     $age = $now - (int) ($cache->last_checked ?? 0);
@@ -277,7 +277,7 @@ function refreshExtensionUpdates(string $name, callable $check, mixed $cache, in
     };
     $limit = static function (array $args) use ($deadline): array {
         $remaining = ($deadline - hrtime(true)) / 1e9;
-        $args['timeout'] = min((float) $args['timeout'], 3.0, max(0.1, $remaining));
+        $args['timeout'] = min((float) $args['timeout'], 2.0, max(0.1, $remaining));
         return $args;
     };
     $stop = static function (mixed $response) use ($deadline): mixed {
@@ -311,10 +311,11 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
     $core = updateCache('update_core', $storedGroups, $diagnostics);
     $plugins = updateCache('update_plugins', $storedGroups, $diagnostics);
     $themes = updateCache('update_themes', $storedGroups, $diagnostics);
-    if ($storedGroups !== null && !wp_installing()) {
+    if ($storedGroups !== null && !wp_installing() && !wp_doing_cron()) {
         $deadline = hrtime(true) + 6_000_000_000;
-        $plugins = refreshExtensionUpdates('update_plugins', 'wp_update_plugins', $plugins, $deadline, $diagnostics);
-        $themes = refreshExtensionUpdates('update_themes', 'wp_update_themes', $themes, $deadline, $diagnostics);
+        $core = refreshUpdateCache('update_core', static fn() => wp_version_check([], true), $core, $deadline, $diagnostics);
+        $plugins = refreshUpdateCache('update_plugins', 'wp_update_plugins', $plugins, $deadline, $diagnostics);
+        $themes = refreshUpdateCache('update_themes', 'wp_update_themes', $themes, $deadline, $diagnostics);
     }
     [$latest, $available] = coreUpdate($version, $core);
     $extensions = [];
