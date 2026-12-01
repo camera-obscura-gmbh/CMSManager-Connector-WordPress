@@ -31,6 +31,7 @@ const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
 const LAST_UPDATE_SOURCE = 'cmsmanager_connector_last_update_source';
 const LAST_UPDATE_DIAGNOSTICS = 'cmsmanager_connector_last_update_diagnostics';
 const CHECKED_UPDATES_PREFIX = 'cmsmanager_connector_checked_';
+const REFRESH_ATTEMPT_PREFIX = 'cmsmanager_connector_refresh_';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
@@ -143,14 +144,18 @@ function captureCheckedUpdates(string $name): void
     if (empty(settings()['enabled'])) {
         return;
     }
-    $cache = get_site_transient($name);
+    saveCheckedUpdates($name, get_site_transient($name));
+}
+
+function saveCheckedUpdates(string $name, mixed $cache, bool $active = false): void
+{
     $checked = (int) ($cache->last_checked ?? 0);
     $age = time() - $checked;
     if (!hasUpdateData($cache) || $age < 0 || $age > DAY_IN_SECONDS) {
         return;
     }
     // Keep only the fields used for status reporting. Update payloads can contain download URLs.
-    $summary = (object) ['last_checked' => $checked];
+    $summary = (object) ['last_checked' => $checked, 'active' => $active];
     if ($name === 'update_core') {
         $summary->version_checked = plainText($cache->version_checked ?? wp_get_wp_version());
         $summary->updates = [];
@@ -198,7 +203,7 @@ function updateCache(string $name, ?array &$storedGroups, array &$diagnostics): 
 
     $diagnostics[$name] = ['transient' => cacheSummary($visible)];
     if (hasUpdateData($visible)) {
-        return $visible;
+        return useCheckedUpdates($name, $visible, $diagnostics);
     }
     $hasExternalCache = wp_using_ext_object_cache();
     $stored = $visible;
@@ -223,18 +228,80 @@ function updateCache(string $name, ?array &$storedGroups, array &$diagnostics): 
     }
     if (hasUpdateData($stored)) {
         $storedGroups[] = $name;
+    }
+    return useCheckedUpdates($name, $stored, $diagnostics);
+}
+
+function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mixed
+{
+    $now = time();
+    $storedChecked = (int) ($stored->last_checked ?? 0);
+    $hasStoredResults = hasUpdateData($stored);
+    if ($hasStoredResults && ($name === 'update_core' || $storedChecked > $now - 12 * HOUR_IN_SECONDS)) {
         return $stored;
     }
-
     $snapshot = get_option(CHECKED_UPDATES_PREFIX . $name);
     $diagnostics[$name]['check'] = cacheSummary($snapshot);
     $checked = (int) ($snapshot->last_checked ?? 0);
-    $age = time() - $checked;
-    if (hasUpdateData($snapshot) && $age >= 0 && $age <= DAY_IN_SECONDS && $checked >= (int) ($stored->last_checked ?? 0)) {
-        $diagnostics[$name]['used_check'] = true;
+    $age = $now - $checked;
+    if (hasUpdateData($snapshot) && $age >= 0 && $age <= DAY_IN_SECONDS
+        && ($checked > $storedChecked || (!$hasStoredResults && $checked === $storedChecked))) {
+        $diagnostics[$name]['used_check'] = !empty($snapshot->active) ? 'active' : 'background';
         return $snapshot;
     }
     return $stored;
+}
+
+function refreshExtensionUpdates(string $name, callable $check, mixed $cache, int $deadline, array &$diagnostics): mixed
+{
+    $now = time();
+    $age = $now - (int) ($cache->last_checked ?? 0);
+    if (hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
+        return $cache;
+    }
+
+    $option = REFRESH_ATTEMPT_PREFIX . $name;
+    if (hrtime(true) >= $deadline || (int) get_option($option, 0) > $now - 5 * MINUTE_IN_SECONDS
+        || !update_option($option, $now, false)) {
+        return $cache;
+    }
+
+    $writes = 0;
+    $result = null;
+    $capture = static function (mixed $value) use (&$writes, &$result): mixed {
+        // WordPress first writes its attempt timestamp, then writes the completed check results.
+        if (++$writes > 1 && hasUpdateData($value)) {
+            $result = $value;
+        }
+        return $value;
+    };
+    $limit = static function (array $args) use ($deadline): array {
+        $remaining = ($deadline - hrtime(true)) / 1e9;
+        $args['timeout'] = min((float) $args['timeout'], 3.0, max(0.1, $remaining));
+        return $args;
+    };
+    $stop = static function (mixed $response) use ($deadline): mixed {
+        return hrtime(true) >= $deadline ? new WP_Error('cmsmanager_update_timeout', 'Update check timed out.') : $response;
+    };
+    $filter = 'pre_set_site_transient_' . $name;
+    add_filter($filter, $capture, PHP_INT_MAX);
+    add_filter('http_request_args', $limit, PHP_INT_MAX);
+    add_filter('pre_http_request', $stop, PHP_INT_MAX);
+    try {
+        $check();
+    } finally {
+        remove_filter($filter, $capture, PHP_INT_MAX);
+        remove_filter('http_request_args', $limit, PHP_INT_MAX);
+        remove_filter('pre_http_request', $stop, PHP_INT_MAX);
+    }
+
+    $diagnostics[$name]['refresh'] = cacheSummary($result);
+    if ($result !== null) {
+        saveCheckedUpdates($name, $result, true);
+        $diagnostics[$name]['used_check'] = 'active';
+        return $result;
+    }
+    return $cache;
 }
 
 function inventory(?array &$storedGroups = null, array &$diagnostics = []): array
@@ -244,6 +311,11 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
     $core = updateCache('update_core', $storedGroups, $diagnostics);
     $plugins = updateCache('update_plugins', $storedGroups, $diagnostics);
     $themes = updateCache('update_themes', $storedGroups, $diagnostics);
+    if ($storedGroups !== null && !wp_installing()) {
+        $deadline = hrtime(true) + 6_000_000_000;
+        $plugins = refreshExtensionUpdates('update_plugins', 'wp_update_plugins', $plugins, $deadline, $diagnostics);
+        $themes = refreshExtensionUpdates('update_themes', 'wp_update_themes', $themes, $deadline, $diagnostics);
+    }
     [$latest, $available] = coreUpdate($version, $core);
     $extensions = [];
     foreach (get_plugins() as $file => $plugin) {
@@ -317,11 +389,16 @@ function status(): WP_REST_Response
     $usedAdmin = false;
     $inventory = withAdminUpdates(inventory($storedGroups, $diagnostics), (array) get_option(ADMIN_UPDATES, []), $now, $usedAdmin);
     $sources = [];
+    $storedGroups = array_filter($storedGroups, static fn(string $name): bool => empty($diagnostics[$name]['used_check']));
     if ($storedGroups) {
         $labels = ['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'];
         $sources[] = 'Gespeicherter WordPress-Cache (' . implode(', ', array_intersect_key($labels, array_flip($storedGroups))) . ')';
     }
-    if (array_filter($diagnostics, static fn(array $group): bool => !empty($group['used_check']))) {
+    $checks = array_column($diagnostics, 'used_check');
+    if (in_array('active', $checks, true)) {
+        $sources[] = 'Aktive WordPress-Update-Suche';
+    }
+    if (in_array('background', $checks, true)) {
         $sources[] = 'WordPress-Hintergrundprüfung';
     }
     if ($usedAdmin) {
@@ -384,12 +461,12 @@ function adminPage(): void
             <details>
                 <summary>Cache-Diagnose der letzten Abfrage · <?php echo esc_html($diagnostics['at']); ?></summary>
                 <table class="widefat striped">
-                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th><th>Hintergrundprüfung</th></tr></thead>
+                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th><th>Übernommene Prüfung</th><th>Aktive Suche</th></tr></thead>
                     <tbody>
                         <?php foreach (['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'] as $name => $label) : ?>
                             <tr>
                                 <th scope="row"><?php echo esc_html($label); ?></th>
-                                <?php foreach (['transient', 'object', 'option', 'check'] as $source) : ?>
+                                <?php foreach (['transient', 'object', 'option', 'check', 'refresh'] as $source) : ?>
                                     <td><?php echo esc_html($diagnostics['groups'][$name][$source] ?? 'Nicht geprüft'); ?></td>
                                 <?php endforeach; ?>
                             </tr>
