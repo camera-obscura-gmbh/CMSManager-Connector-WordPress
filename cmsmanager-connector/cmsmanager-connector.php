@@ -252,11 +252,13 @@ function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mi
     return $stored;
 }
 
-function refreshUpdateCache(string $name, callable $check, mixed $cache, int $deadline, array &$diagnostics): mixed
+function refreshUpdateCache(string $name, callable $check, mixed $cache, array $statuses, int $deadline, array &$diagnostics): mixed
 {
     $now = time();
     $age = $now - (int) ($cache->last_checked ?? 0);
-    if (hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
+    $incompleteBackgroundCheck = ($diagnostics[$name]['used_check'] ?? null) === 'background'
+        && in_array(null, $statuses, true) && !in_array(true, $statuses, true);
+    if (!$incompleteBackgroundCheck && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
         return $cache;
     }
 
@@ -311,25 +313,50 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
     $core = updateCache('update_core', $storedGroups, $diagnostics);
     $plugins = updateCache('update_plugins', $storedGroups, $diagnostics);
     $themes = updateCache('update_themes', $storedGroups, $diagnostics);
+    $installedPlugins = get_plugins();
+    $installedThemes = wp_get_themes();
+    $activeTheme = get_stylesheet();
+    $pluginRows = static function (mixed $cache) use ($installedPlugins): array {
+        $rows = [];
+        foreach ($installedPlugins as $file => $plugin) {
+            $rows[] = extension($file, 'plugin', (string) $plugin['Name'], plainText($plugin['Version']), is_plugin_active($file), $cache);
+        }
+        return $rows;
+    };
+    $themeRows = static function (mixed $cache) use ($installedThemes, $activeTheme): array {
+        $rows = [];
+        foreach ($installedThemes as $slug => $theme) {
+            $rows[] = extension($slug, 'theme', (string) $theme->get('Name'), plainText($theme->get('Version')), $slug === $activeTheme, $cache);
+        }
+        return $rows;
+    };
+    [$latest, $available] = coreUpdate($version, $core);
+    $pluginInventory = $pluginRows($plugins);
+    $themeInventory = $themeRows($themes);
     if ($storedGroups !== null && !wp_installing() && !wp_doing_cron()) {
         $deadline = hrtime(true) + 6_000_000_000;
-        $core = refreshUpdateCache('update_core', static fn() => wp_version_check([], true), $core, $deadline, $diagnostics);
-        $plugins = refreshUpdateCache('update_plugins', 'wp_update_plugins', $plugins, $deadline, $diagnostics);
-        $themes = refreshUpdateCache('update_themes', 'wp_update_themes', $themes, $deadline, $diagnostics);
-    }
-    [$latest, $available] = coreUpdate($version, $core);
-    $extensions = [];
-    foreach (get_plugins() as $file => $plugin) {
-        $extensions[] = extension($file, 'plugin', (string) $plugin['Name'], plainText($plugin['Version']), is_plugin_active($file), $plugins);
-    }
-    foreach (wp_get_themes() as $slug => $theme) {
-        $extensions[] = extension($slug, 'theme', (string) $theme->get('Name'), plainText($theme->get('Version')),
-            $slug === get_stylesheet(), $themes);
+        $newCore = refreshUpdateCache('update_core', static fn() => wp_version_check([], true), $core, [$available], $deadline, $diagnostics);
+        $newPlugins = refreshUpdateCache('update_plugins', 'wp_update_plugins', $plugins,
+            array_column($pluginInventory, 'update_available'), $deadline, $diagnostics);
+        $newThemes = refreshUpdateCache('update_themes', 'wp_update_themes', $themes,
+            array_column($themeInventory, 'update_available'), $deadline, $diagnostics);
+        if ($newCore !== $core) {
+            [$latest, $available] = coreUpdate($version, $newCore);
+            $core = $newCore;
+        }
+        if ($newPlugins !== $plugins) {
+            $pluginInventory = $pluginRows($newPlugins);
+            $plugins = $newPlugins;
+        }
+        if ($newThemes !== $themes) {
+            $themeInventory = $themeRows($newThemes);
+            $themes = $newThemes;
+        }
     }
     return [
         'api_version' => '1', 'connector_version' => VERSION, 'collected_at' => utc(time()),
         'cms' => ['type' => 'wordpress', 'version' => $version, 'latest_version' => $latest, 'update_available' => $available],
-        'system' => ['php_version' => PHP_VERSION], 'extensions' => $extensions,
+        'system' => ['php_version' => PHP_VERSION], 'extensions' => array_merge($pluginInventory, $themeInventory),
         'update_cache' => ['core_checked_at' => utc((int) ($core->last_checked ?? 0)),
             'extensions_checked_at' => utc((int) ($plugins->last_checked ?? 0)),
             'themes_checked_at' => utc((int) ($themes->last_checked ?? 0))],
@@ -392,6 +419,17 @@ function status(): WP_REST_Response
     $diagnostics = [];
     $adminOffers = [];
     $inventory = withAdminUpdates(inventory($storedGroups, $diagnostics), (array) get_option(ADMIN_UPDATES, []), $now, $adminOffers);
+    $reported = ['update_core' => [$inventory['cms']['update_available']], 'update_plugins' => [], 'update_themes' => []];
+    foreach ($inventory['extensions'] as $row) {
+        $reported[$row['type'] === 'theme' ? 'update_themes' : 'update_plugins'][] = $row['update_available'];
+    }
+    foreach ($reported as $name => $statuses) {
+        $counts = [0, 0, 0];
+        foreach ($statuses as $available) {
+            ++$counts[match ($available) { true => 0, false => 1, null => 2 }];
+        }
+        $diagnostics[$name]['reported'] = sprintf('Updates: %d · Aktuell: %d · Unbekannt: %d', ...$counts);
+    }
     $sources = [];
     $storedGroups = array_filter($storedGroups, static fn(string $name): bool => empty($diagnostics[$name]['used_check']));
     if ($storedGroups) {
@@ -467,7 +505,7 @@ function adminPage(): void
             <details>
                 <summary>Cache-Diagnose der letzten Abfrage · <?php echo esc_html($diagnostics['at']); ?></summary>
                 <table class="widefat striped">
-                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th><th>Übernommene Prüfung</th><th>Aktive Suche</th></tr></thead>
+                    <thead><tr><th>Update-Daten</th><th>WordPress-Transient</th><th>Objekt-Cache</th><th>Site-Option</th><th>Übernommene Prüfung</th><th>Aktive Suche</th><th>An CMSManager gemeldet</th></tr></thead>
                     <tbody>
                         <?php foreach (['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'] as $name => $label) : ?>
                             <tr>
@@ -475,6 +513,7 @@ function adminPage(): void
                                 <?php foreach (['transient', 'object', 'option', 'check', 'refresh'] as $source) : ?>
                                     <td><?php echo esc_html($diagnostics['groups'][$name][$source] ?? 'Nicht geprüft'); ?></td>
                                 <?php endforeach; ?>
+                                <td><?php echo esc_html($diagnostics['groups'][$name]['reported'] ?? 'Nicht erfasst'); ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
