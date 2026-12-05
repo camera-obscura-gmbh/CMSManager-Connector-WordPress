@@ -1,6 +1,6 @@
 # WordPress-Connector
 
-Das Plugin setzt WordPress 7.1 und PHP 8.3 oder neuer voraus. Die geprüfte WordPress-Version steht in der [CI-Matrix](../../.github/workflows/ci.yml). Verwende `cmsmanager-wordpress-1.0.1.zip` aus den Downloads des [Connector-Releases](https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress/releases).
+Das Plugin setzt WordPress 7.1 und PHP 8.3 oder neuer voraus. Die geprüfte WordPress-Version steht in der [CI-Matrix](../../.github/workflows/ci.yml). Verwende `cmsmanager-wordpress-1.0.2.zip` aus den Downloads des [Connector-Releases](https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress/releases).
 
 1. Öffne **Plugins → Neues Plugin hinzufügen → Plugin hochladen**, installiere das ZIP und aktiviere es.
 2. Öffne **Einstellungen → CMSManager Connector**. Erzeuge ein Token, kopiere es einmalig und aktiviere den Connector.
@@ -12,7 +12,9 @@ Wenn Angebote nur im WordPress-Adminbereich sichtbar sind, öffne dort **Dashboa
 
 Wenn WordPress bei einer Connector-Abfrage leere Update-Transients liefert, prüft der Connector den Objekt-Cache und die WordPress-Site-Optionen über die WordPress-API. Bei aktivem externem Objekt-Cache berücksichtigt er Site-Optionen nur, wenn der gespeicherte Prüfzeitpunkt höchstens 24 Stunden zurückliegt und mindestens so aktuell ist wie der sichtbare Cache-Stand. **Update-Quelle der letzten Abfrage** nennt die verwendeten Quellen. **Cache-Diagnose der letzten Abfrage** zeigt die geprüften Quellen je Kategorie und die aus der Admin-Kopie ergänzten Angebote.
 
-Nach den regulären WordPress-Hintergrundprüfungen übernimmt ein aktiver Connector die sichtbaren Ergebnisse in eigene Optionen für Core, Plugins und Themes. Sind die WordPress-Cache-Daten bei der Abfrage leer, kann der Connector auf diese Ergebnisse bis zu 24 Stunden nach dem ursprünglichen Prüfzeitpunkt zurückgreifen. Die Quelle heißt dann **WordPress-Hintergrundprüfung**. Bleibt in einer Kategorie mit übernommener Prüfung der Status für installierte Versionen unbekannt und liegt kein passendes Update-Angebot vor, startet der Connector auch bei einer jüngeren Prüfung eine aktive Suche. In der Cache-Diagnose zeigt **An CMSManager gemeldet** die Anzahl der verfügbaren Updates, aktuellen Versionen und unbekannten Ergebnisse je Kategorie. Der Connector legt dafür keine eigenen Zeitpläne an.
+Nach den regulären WordPress-Hintergrundprüfungen übernimmt ein aktiver Connector die sichtbaren Ergebnisse in eigene Optionen für Core, Plugins und Themes. Sind die WordPress-Cache-Daten bei der Abfrage leer, kann der Connector auf diese Ergebnisse bis zu 24 Stunden nach dem ursprünglichen Prüfzeitpunkt zurückgreifen. Die Quelle heißt dann **WordPress-Hintergrundprüfung**. Bleibt in einer Kategorie mit übernommener Prüfung der Status für installierte Versionen unbekannt und liegt kein passendes Update-Angebot vor, startet der Connector auch bei einer jüngeren Hintergrundprüfung oder einer mindestens eine Stunde alten übernommenen aktiven Suche einen neuen Versuch. Der Connector legt dafür keine eigenen Zeitpläne an.
+
+Bei einer aktiven Plugin- oder Theme-Suche berücksichtigt WordPress den Cache-Zeitstempel für diesen Versuch als abgelaufen. Der Connector ändert dafür weder die Einstellungen des Objekt-Caches noch löscht er dessen Daten. In der Cache-Diagnose zeigt **Aktive Suche** das Ergebnis oder den Grund für einen übersprungenen Versuch. **An CMSManager gemeldet** zählt die verfügbaren Updates, aktuellen Versionen und unbekannten Ergebnisse je Kategorie.
 
 Ergebnisse der Suche beim Abruf erscheinen als **Aktive WordPress-Update-Suche**. Der Connector speichert den Prüfzeitpunkt und die benötigten Versionsangaben, damit auch der nächste Abruf sie bei leerem WordPress-Cache verwenden kann.
 

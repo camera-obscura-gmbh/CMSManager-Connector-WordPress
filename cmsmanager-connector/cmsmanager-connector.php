@@ -2,7 +2,9 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Read-only CMS and extension inventory for CMSManager.
- * Version: 1.0.1
+ * Version: 1.0.2
+ * Author: camera obscura
+ * Author URI: https://camera-obscura.agency
  * Requires at least: 7.1
  * Requires PHP: 8.3
  * License: GPL-2.0-or-later
@@ -23,7 +25,7 @@ use function CMSManager\ConnectorV1\utc;
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/connector-v1.php';
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
@@ -130,13 +132,21 @@ function extension(string $id, string $type, string $label, ?string $version, bo
             $available = false;
         }
     }
-    return ['id' => hash('sha256', $id), 'type' => $type, 'name' => plainText($label, 255) ?? $type,
+    $row = ['id' => hash('sha256', $id), 'type' => $type, 'name' => plainText($label, 255) ?? $type,
         'version' => $version, 'active' => $active, 'latest_version' => $latest, 'update_available' => $available];
+    $age = time() - (int) ($cache->last_checked ?? 0);
+    if ($available === null && $version !== null && ($checked[$id] ?? null) === $version
+        && !array_key_exists($id, $offers) && !array_key_exists($id, $noUpdate)
+        && is_array($cache->response ?? null) && is_array($cache->no_update ?? null)
+        && hasUpdateData($cache) && $age >= 0 && $age <= DAY_IN_SECONDS) {
+        $row['update_check'] = 'no_information';
+    }
+    return $row;
 }
 
 function hasUpdateData(mixed $cache): bool
 {
-    return !empty($cache->updates) || !empty($cache->response) || !empty($cache->no_update);
+    return !empty($cache->updates) || !empty($cache->response) || !empty($cache->no_update) || !empty($cache->coverage_confirmed);
 }
 
 function captureCheckedUpdates(string $name): void
@@ -165,7 +175,9 @@ function saveCheckedUpdates(string $name, mixed $cache, bool $active = false): v
             }
         }
     } else {
-        $checkedVersions = (array) ($cache->checked ?? []);
+        $checkedVersions = array_filter(array_map(plainText(...), (array) ($cache->checked ?? [])));
+        $summary->checked = $checkedVersions;
+        $summary->coverage_confirmed = !empty($cache->coverage_confirmed);
         foreach (['response', 'no_update'] as $field) {
             $summary->$field = [];
             foreach ((array) ($cache->$field ?? []) as $id => $offer) {
@@ -256,24 +268,41 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
 {
     $now = time();
     $age = $now - (int) ($cache->last_checked ?? 0);
-    $incompleteBackgroundCheck = ($diagnostics[$name]['used_check'] ?? null) === 'background'
-        && in_array(null, $statuses, true) && !in_array(true, $statuses, true);
-    if (!$incompleteBackgroundCheck && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
+    $snapshotSource = $diagnostics[$name]['used_check'] ?? null;
+    $retryIncompleteSnapshot = in_array(null, $statuses, true) && !in_array(true, $statuses, true)
+        && ($snapshotSource === 'background' || ($snapshotSource === 'active' && $age >= HOUR_IN_SECONDS));
+    if (!$retryIncompleteSnapshot && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
+        $diagnostics[$name]['refresh'] = 'Vorhandenen Prüfstand verwendet';
+        return $cache;
+    }
+
+    if (hrtime(true) >= $deadline) {
+        $diagnostics[$name]['refresh'] = 'Zeitbudget ausgeschöpft';
         return $cache;
     }
 
     $option = REFRESH_ATTEMPT_PREFIX . $name;
-    if (hrtime(true) >= $deadline || (int) get_option($option, 0) > $now - 5 * MINUTE_IN_SECONDS
-        || !update_option($option, $now, false)) {
+    if ((int) get_option($option, 0) > $now - 5 * MINUTE_IN_SECONDS) {
+        $diagnostics[$name]['refresh'] = 'Wartezeit nach dem letzten Suchversuch';
+        return $cache;
+    }
+    if (!update_option($option, $now, false)) {
+        $diagnostics[$name]['refresh'] = 'Suchversuch konnte nicht vorgemerkt werden';
         return $cache;
     }
 
     $writes = 0;
     $result = null;
-    $capture = static function (mixed $value) use (&$writes, &$result): mixed {
+    $coverageConfirmed = false;
+    $capture = static function (mixed $value) use (&$writes, &$result, &$coverageConfirmed): mixed {
         // WordPress first writes its attempt timestamp, then writes the completed check results.
-        if (++$writes > 1 && hasUpdateData($value)) {
+        if (++$writes > 1 && (hasUpdateData($value) || ($coverageConfirmed && !empty($value->checked)
+            && is_array($value->response ?? null) && is_array($value->no_update ?? null)))) {
             $result = $value;
+            if ($coverageConfirmed) {
+                $result = clone $value;
+                $result->coverage_confirmed = true;
+            }
         }
         return $value;
     };
@@ -282,22 +311,51 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
         $args['timeout'] = min((float) $args['timeout'], 2.0, max(0.1, $remaining));
         return $args;
     };
-    $stop = static function (mixed $response) use ($deadline): mixed {
-        return hrtime(true) >= $deadline ? new WP_Error('cmsmanager_update_timeout', 'Update check timed out.') : $response;
+    $extensionType = match ($name) {
+        'update_plugins' => 'plugins', 'update_themes' => 'themes', default => null,
+    };
+    $observeResponse = static function (mixed $response, array $args, string $url) use ($extensionType, &$coverageConfirmed): mixed {
+        if ($extensionType !== null && $url === "https://api.wordpress.org/$extensionType/update-check/1.1/"
+            && is_array($response) && wp_remote_retrieve_response_code($response) === 200) {
+            $body = json_decode(wp_remote_retrieve_body($response), true);
+            $coverageConfirmed = is_array($body[$extensionType] ?? null) && is_array($body['no_update'] ?? null);
+        }
+        return $response;
+    };
+    $stop = static function (mixed $response, array $args, string $url) use ($deadline, $observeResponse): mixed {
+        return hrtime(true) >= $deadline ? new WP_Error('cmsmanager_update_timeout', 'Update check timed out.')
+            : $observeResponse($response, $args, $url);
     };
     $filter = 'pre_set_site_transient_' . $name;
+    $readFilter = 'site_transient_' . $name;
+    $firstRead = true;
+    $forceFirstRead = static function (mixed $value) use (&$firstRead): mixed {
+        // Expire the copy read by this check so WordPress does not bail on an incomplete transient.
+        if ($firstRead && is_object($value)) {
+            $value = clone $value;
+            $value->last_checked = 0;
+        }
+        $firstRead = false;
+        return $value;
+    };
+    if ($name !== 'update_core') {
+        add_filter($readFilter, $forceFirstRead, PHP_INT_MAX);
+    }
     add_filter($filter, $capture, PHP_INT_MAX);
     add_filter('http_request_args', $limit, PHP_INT_MAX);
-    add_filter('pre_http_request', $stop, PHP_INT_MAX);
+    add_filter('pre_http_request', $stop, PHP_INT_MAX, 3);
+    add_filter('http_response', $observeResponse, PHP_INT_MAX, 3);
     try {
         $check();
     } finally {
+        remove_filter($readFilter, $forceFirstRead, PHP_INT_MAX);
         remove_filter($filter, $capture, PHP_INT_MAX);
         remove_filter('http_request_args', $limit, PHP_INT_MAX);
         remove_filter('pre_http_request', $stop, PHP_INT_MAX);
+        remove_filter('http_response', $observeResponse, PHP_INT_MAX);
     }
 
-    $diagnostics[$name]['refresh'] = cacheSummary($result);
+    $diagnostics[$name]['refresh'] = $result !== null ? cacheSummary($result) : 'Suche ohne verwertbares Ergebnis';
     if ($result !== null) {
         saveCheckedUpdates($name, $result, true);
         $diagnostics[$name]['used_check'] = 'active';

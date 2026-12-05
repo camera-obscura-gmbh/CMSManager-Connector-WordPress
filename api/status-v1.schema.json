@@ -35,7 +35,8 @@
           "version": { "$ref": "#/definitions/version" },
           "active": { "type": ["boolean", "null"] },
           "latest_version": { "$ref": "#/definitions/version" },
-          "update_available": { "type": ["boolean", "null"] }
+          "update_available": { "type": ["boolean", "null"] },
+          "update_check": { "const": "no_information" }
         }
       }
     },
