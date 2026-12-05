@@ -1,6 +1,6 @@
 # WordPress-Connector
 
-Das Plugin setzt WordPress 7.1 und PHP 8.3 oder neuer voraus. Die geprüfte WordPress-Version steht in der [CI-Matrix](../../.github/workflows/ci.yml). Verwende `cmsmanager-wordpress-1.0.0.zip` aus dem [Connector-Artefakt](../../docs/releases.md#app-release).
+Das Plugin setzt WordPress 7.1 und PHP 8.3 oder neuer voraus. Die geprüfte WordPress-Version steht in der [CI-Matrix](../../.github/workflows/ci.yml). Verwende `cmsmanager-wordpress-1.0.1.zip` aus den Downloads des [Connector-Releases](https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress/releases).
 
 1. Öffne **Plugins → Neues Plugin hinzufügen → Plugin hochladen**, installiere das ZIP und aktiviere es.
 2. Öffne **Einstellungen → CMSManager Connector**. Erzeuge ein Token, kopiere es einmalig und aktiviere den Connector.

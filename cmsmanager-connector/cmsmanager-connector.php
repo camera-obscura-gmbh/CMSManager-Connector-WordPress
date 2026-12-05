@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Read-only CMS and extension inventory for CMSManager.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires at least: 7.1
  * Requires PHP: 8.3
  * License: GPL-2.0-or-later
@@ -23,7 +23,7 @@ use function CMSManager\ConnectorV1\utc;
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/connector-v1.php';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
