@@ -13,6 +13,7 @@ define('FS_METHOD', 'direct');
 require getcwd() . '/wp-load.php';
 require ABSPATH . 'wp-admin/includes/admin.php';
 require ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+require_once ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
 
 function check(bool $result, string $message): void
 {
@@ -74,6 +75,11 @@ wp_update_plugins();
 $offer = get_site_transient('update_plugins')->response[$plugin] ?? null;
 check($offer?->new_version === $metadata['version'] && $offer->package === $metadata['package'], 'WordPress did not discover the release');
 check(!isset($offer->autoupdate), 'The plugin overrides the administrator automatic update setting');
+$automatic = new WP_Automatic_Updater();
+update_site_option('auto_update_plugins', []);
+check(!$automatic->should_update('plugin', $offer, WP_PLUGIN_DIR), 'Automatic updates were enabled without consent');
+update_site_option('auto_update_plugins', [$plugin]);
+check($automatic->should_update('plugin', $offer, WP_PLUGIN_DIR), 'The WordPress automatic update setting was ignored');
 $cachedRequests = count($requests);
 apply_filters('update_plugins_github.com', false, $headers, $plugin);
 check(count($requests) === $cachedRequests, 'The release metadata was not cached');
@@ -84,6 +90,11 @@ $invalid = apply_filters('upgrader_pre_download', false, $offer->package, null, 
 check(is_wp_error($invalid) && $invalid->get_error_code() === 'cmsmanager_release_checksum', 'An altered ZIP was accepted');
 $badZip = false;
 $settings = get_option('cmsmanager_connector_settings');
+$core = get_site_transient('update_core');
+if (is_object($core)) {
+    $core->version_checked = wp_get_wp_version();
+    set_site_transient('update_core', $core);
+}
 $upgrader = new Plugin_Upgrader(new WP_Ajax_Upgrader_Skin());
 $result = $upgrader->bulk_upgrade([$plugin]);
 check(is_array($result[$plugin] ?? null), 'Native WordPress upgrade did not succeed: ' . print_r($upgrader->skin->get_errors()->get_error_messages(), true));

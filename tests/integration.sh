@@ -322,6 +322,20 @@ jq -e --arg cms "$cms" --arg version "$version" \
 release_version=$(jq -er .version "$output/update.json")
 sed -i "s/$release_version/0.0.1/g" wp-content/plugins/cmsmanager-connector/cmsmanager-connector.php
 php "$root/tests/wordpress-update.php" "$output"
-curl -fsS -H 'Accept: application/json' -H "Authorization: Bearer $token" "$url" > "$sandbox/status.json"
+# Give the independent post-update check its own rate-limit bucket.
+final_interface=$(php -r '
+  require "wp-load.php";
+  $salt = wp_salt("auth");
+  $initial = substr(hash_hmac("sha256", "127.0.0.1", $salt), 0, 2);
+  for ($i = 2; $i < 255; $i++) {
+    $ip = "127.0.0.$i";
+    if (substr(hash_hmac("sha256", $ip, $salt), 0, 2) !== $initial) {
+      echo $ip;
+      exit;
+    }
+  }
+  exit(1);
+')
+curl --interface "$final_interface" -fsS -H 'Accept: application/json' -H "Authorization: Bearer $token" "$url" > "$sandbox/status.json"
 jq -e --arg version "$release_version" '.connector_version == $version and .api_version == "1"' "$sandbox/status.json" >/dev/null
 "$SCHEMA_PYTHON" "$root/tests/validate-status.py" "$sandbox/status.json"
