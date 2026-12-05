@@ -24,7 +24,7 @@ set_site_transient('update_core', (object) [
 set_site_transient('update_plugins', (object) [
     'last_checked' => $now,
     'checked' => ['cmsmanager-connector/cmsmanager-connector.php' => '0.9.9'],
-    'response' => ['cmsmanager-connector/cmsmanager-connector.php' => (object) ['new_version' => '1.0.8']],
+    'response' => ['cmsmanager-connector/cmsmanager-connector.php' => (object) ['new_version' => '99.0.8']],
     'no_update' => [],
 ]);
 $theme = get_stylesheet();

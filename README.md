@@ -1,6 +1,6 @@
 # WordPress-Connector
 
-Das Plugin setzt WordPress 7.1 und PHP 8.3 oder neuer voraus. Die geprüfte WordPress-Version steht in der [CI-Matrix](../../.github/workflows/ci.yml). Verwende `cmsmanager-wordpress-1.0.2.zip` aus den Downloads des [Connector-Releases](https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress/releases).
+Der Connector unterstützt WordPress ab 7.1 und PHP ab 8.3. Lade die ZIP-Datei aus den [Connector-Releases](https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress/releases).
 
 1. Öffne **Plugins → Neues Plugin hinzufügen → Plugin hochladen**, installiere das ZIP und aktiviere es.
 2. Öffne **Einstellungen → CMSManager Connector**. Erzeuge ein Token, kopiere es einmalig und aktiviere den Connector.
@@ -23,3 +23,11 @@ Ergebnisse der Suche beim Abruf erscheinen als **Aktive WordPress-Update-Suche**
 Der Connector speichert den Token-Hash und den Aktivierungsstatus als WordPress-Option `cmsmanager_connector_settings`. `cmsmanager_connector_last_access` speichert den Zeitpunkt des letzten erfolgreichen Zugriffs. Die Admin-Kopie liegt unter `cmsmanager_connector_admin_updates`. Übernommene Prüfstände, letzte Suchversuche sowie Quelle und Diagnose der letzten Abfrage liegen in separaten `cmsmanager_connector_…`-Optionen. WordPress verwaltet die regulären Update-Caches als Site-Transients `update_core`, `update_plugins` und `update_themes`.
 
 Für einen gezielten Versionsvergleich kannst du unter **Plugins → Plugin hochladen** das passende Connector-ZIP aus dem gewünschten CI-Lauf hochladen und **Aktuelle Version durch hochgeladene ersetzen** wählen. Beim Austausch des Plugins bleibt das in den Einstellungen gespeicherte Token erhalten. Eine erneute erfolgreiche Abfrage in CMSManager aktualisiert dort den gespeicherten Stand.
+
+## Updates
+
+Installiere Version 1.1.0 zunächst über die reguläre ZIP-Installation des CMS. Weitere Versionen erscheinen unter **Plugins**. Automatische Updates kannst du dort wie bei anderen Plugins aktivieren. Bei regulären Updates bleiben die gespeicherten Einstellungen und das Token erhalten.
+
+Die Update-Dateien stammen aus dem öffentlichen GitHub-Repository dieses Connectors. Sie werden ohne CMSManager-Token abgerufen. Bei vorübergehenden Fehlern kannst du die Update-Prüfung später erneut starten.
+
+[Build und Veröffentlichung](docs/release.md) · [Connector-API v1](api/README.md) · [Lizenz GPL-2.0-or-later](LICENSE)

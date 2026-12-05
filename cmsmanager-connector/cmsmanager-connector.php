@@ -2,11 +2,13 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Read-only CMS and extension inventory for CMSManager.
- * Version: 1.0.2
+ * Version: 1.1.0
  * Author: camera obscura
  * Author URI: https://camera-obscura.agency
  * Requires at least: 7.1
+ * Tested up to: 7.1.5
  * Requires PHP: 8.3
+ * Update URI: https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress
  * License: GPL-2.0-or-later
  */
 declare(strict_types=1);
@@ -25,7 +27,9 @@ use function CMSManager\ConnectorV1\utc;
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/connector-v1.php';
 
-const VERSION = '1.0.2';
+require_once __DIR__ . '/updates.php';
+
+const VERSION = '1.1.0';
 const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
