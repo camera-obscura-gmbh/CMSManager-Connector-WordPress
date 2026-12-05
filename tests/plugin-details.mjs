@@ -28,7 +28,9 @@ try {
   assert.match(await page.locator('h1').innerText(), /CMSManager Connector/);
 
   await page.goto(origin + '/wp-admin/plugins.php');
-  await row.locator('.plugin-version-author-uri').getByRole('link', { name: 'Details anzeigen' }).click();
+  const detailsLink = row.locator('.plugin-version-author-uri').getByRole('link', { name: 'Details zu CMSManager Connector anzeigen' });
+  assert.equal(await detailsLink.innerText(), 'Details anzeigen');
+  await detailsLink.click();
   const details = page.frameLocator('#TB_iframeContent');
   await details.getByRole('heading', { name: 'Lesende REST-API' }).waitFor();
   const content = await details.locator('#section-description').innerText();
