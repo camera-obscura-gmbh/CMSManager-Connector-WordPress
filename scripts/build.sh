@@ -17,6 +17,6 @@ version=$(sed -n 's/^ \* Version: //p' "$root/cmsmanager-connector/cmsmanager-co
 test -n "$version"
 grep -Fq "const VERSION = '$version';" "$root/cmsmanager-connector/cmsmanager-connector.php"
 cp -R "$root/cmsmanager-connector" "$stage/"
-cp "$root/api/connector-v1.php" "$root/LICENSE" "$stage/cmsmanager-connector/"
+cp "$root/api/connector-v1.php" "$root/LICENSE" "$root/CHANGELOG.md" "$stage/cmsmanager-connector/"
 archive "$stage" "$output/cmsmanager-wordpress-$version.zip"
 python3 "$root/scripts/release-metadata.py" "$output"

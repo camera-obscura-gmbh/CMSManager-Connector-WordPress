@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: CMSManager Connector
- * Description: Read-only CMS and extension inventory for CMSManager.
+ * Description: Sichere Anbindung dieser WordPress-Website an CMSManager zur zentralen Erfassung von System- und Erweiterungsinformationen.
  * Version: 1.1.0
  * Author: camera obscura
  * Author URI: https://camera-obscura.agency
@@ -28,8 +28,10 @@ defined('ABSPATH') || exit;
 require_once __DIR__ . '/connector-v1.php';
 
 require_once __DIR__ . '/updates.php';
+require_once __DIR__ . '/plugin-details.php';
 
 const VERSION = '1.1.0';
+const API_VERSION = '1';
 const ROUTE = '/cmsmanager/v1/status';
 const SETTINGS = 'cmsmanager_connector_settings';
 const LAST_ACCESS = 'cmsmanager_connector_last_access';
@@ -416,7 +418,7 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
         }
     }
     return [
-        'api_version' => '1', 'connector_version' => VERSION, 'collected_at' => utc(time()),
+        'api_version' => API_VERSION, 'connector_version' => VERSION, 'collected_at' => utc(time()),
         'cms' => ['type' => 'wordpress', 'version' => $version, 'latest_version' => $latest, 'update_available' => $available],
         'system' => ['php_version' => PHP_VERSION], 'extensions' => array_merge($pluginInventory, $themeInventory),
         'update_cache' => ['core_checked_at' => utc((int) ($core->last_checked ?? 0)),

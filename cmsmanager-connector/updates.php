@@ -125,27 +125,6 @@ add_filter('update_plugins_github.com', static function ($offer, array $plugin, 
     ];
 }, 10, 3);
 
-add_filter('plugins_api', static function ($result, string $action, $args) {
-    if ($action !== 'plugin_information' || ($args->slug ?? '') !== UPDATE_SLUG) {
-        return $result;
-    }
-    $release = releaseMetadata();
-    if ($release === null) {
-        return new WP_Error('cmsmanager_release_unavailable', 'Die CMSManager-Update-Informationen sind vorübergehend nicht verfügbar.');
-    }
-    return (object) [
-        'name' => 'CMSManager Connector',
-        'slug' => UPDATE_SLUG,
-        'version' => $release['version'],
-        'requires' => $release['requires'],
-        'requires_php' => $release['requires_php'],
-        'tested' => $release['tested'],
-        'homepage' => UPDATE_REPO,
-        'external' => true,
-        'sections' => ['description' => 'Liest die CMS- und Erweiterungsdaten für CMSManager.'],
-    ];
-}, 10, 3);
-
 add_filter('upgrader_pre_download', static function ($result, string $package, $upgrader, array $context) {
     if (($context['plugin'] ?? '') !== ownPluginFile() && !str_starts_with($package, UPDATE_REPO . '/releases/download/')) {
         return $result;

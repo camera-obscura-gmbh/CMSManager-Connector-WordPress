@@ -2,6 +2,8 @@
 
 ## 1.1.0
 
+- Die Pluginübersicht verlinkt auf die Einstellungen und zeigt ein deutsches WordPress-Detailfenster mit Installationsanleitung und Versionshistorie.
+
 - Eigenständige Entwicklung, Tests und Veröffentlichungen für den WordPress-Connector.
 - Native WordPress-Updates über versionierte GitHub-Release-Pakete und automatisch erzeugte Update-Metadaten.
 - Die Status-API v1, die Connector-Kennungen und die gespeicherten Einstellungen bleiben kompatibel.

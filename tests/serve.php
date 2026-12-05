@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+if (getenv('CMSMANAGER_BROWSER') === '1') {
+    return false;
+}
+
 // The fixture server listens on loopback and simulates the hosting web server's HTTPS flag.
 $_SERVER['HTTPS'] = 'on';
 if (str_starts_with($_SERVER['REQUEST_URI'], '/api/index.php/')) {

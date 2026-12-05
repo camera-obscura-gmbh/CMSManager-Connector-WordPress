@@ -339,3 +339,17 @@ final_interface=$(php -r '
 curl --interface "$final_interface" -fsS -H 'Accept: application/json' -H "Authorization: Bearer $token" "$url" > "$sandbox/status.json"
 jq -e --arg version "$release_version" '.connector_version == $version and .api_version == "1"' "$sandbox/status.json" >/dev/null
 "$SCHEMA_PYTHON" "$root/tests/validate-status.py" "$sandbox/status.json"
+
+kill "$server_pid"
+wait "$server_pid" 2>/dev/null || true
+server_pid=''
+sed -i 's@https://127.0.0.1:8099@http://127.0.0.1:8099@g' wp-config.php
+CMSMANAGER_BROWSER=1 php -S 127.0.0.1:8099 "$root/tests/serve.php" > "$sandbox/browser-server.log" 2>&1 &
+server_pid=$!
+for attempt in {1..15}; do
+  if curl -fsS http://127.0.0.1:8099/wp-login.php >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+CMSMANAGER_BROWSER_PASSWORD="$admin_password" node "$root/tests/plugin-details.mjs"
