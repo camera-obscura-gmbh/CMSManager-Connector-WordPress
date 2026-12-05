@@ -22,8 +22,15 @@ add_filter('plugin_row_meta', static function (array $meta, string $file): array
         'tab' => 'plugin-information', 'plugin' => UPDATE_SLUG, 'TB_iframe' => 'true',
         'width' => 600, 'height' => 550,
     ], self_admin_url('plugin-install.php'));
-    $meta[] = '<a class="thickbox open-plugin-details-modal" href="' . esc_url($url)
+    $link = '<a class="thickbox open-plugin-details-modal" href="' . esc_url($url)
         . '" aria-label="Details zu CMSManager Connector anzeigen">Details anzeigen</a>';
+    foreach ($meta as $index => $item) {
+        if (str_contains($item, 'open-plugin-details-modal')) {
+            $meta[$index] = $link;
+            return $meta;
+        }
+    }
+    $meta[] = $link;
     return $meta;
 }, 10, 2);
 

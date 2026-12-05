@@ -28,6 +28,7 @@ try {
   assert.match(await page.locator('h1').innerText(), /CMSManager Connector/);
 
   await page.goto(origin + '/wp-admin/plugins.php');
+  assert.equal(await row.locator('.plugin-version-author-uri .open-plugin-details-modal').count(), 1);
   const detailsLink = row.locator('.plugin-version-author-uri').getByRole('link', { name: 'Details zu CMSManager Connector anzeigen' });
   assert.equal(await detailsLink.innerText(), 'Details anzeigen');
   await detailsLink.click();
