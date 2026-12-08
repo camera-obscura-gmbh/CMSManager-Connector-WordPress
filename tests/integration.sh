@@ -105,7 +105,8 @@ if ($liveUpdates !== '') {
 PHP
   route='/?rest_route=/cmsmanager/v1/status'
 
-php -S 127.0.0.1:8099 "$root/tests/serve.php" > "$sandbox/server.log" 2>&1 &
+mkdir "$sandbox/rate"
+php -d "sys_temp_dir=$sandbox/rate" -S 127.0.0.1:8099 "$root/tests/serve.php" > "$sandbox/server.log" 2>&1 &
 server_pid=$!
 url="http://127.0.0.1:8099$route"
 for attempt in {1..15}; do
@@ -320,30 +321,25 @@ jq -e --arg cms "$cms" --arg version "$version" \
     fi
   done
 release_version=$(jq -er .version "$output/update.json")
-sed -i "s/$release_version/0.0.1/g" wp-content/plugins/cmsmanager-connector/cmsmanager-connector.php
+"$SCHEMA_PYTHON" - "$release_version" <<'PY'
+from pathlib import Path
+import sys
+
+plugin = Path("wp-content/plugins/cmsmanager-connector/cmsmanager-connector.php")
+plugin.write_text(plugin.read_text().replace(sys.argv[1], "0.0.1"))
+PY
 php "$root/tests/wordpress-update.php" "$output"
-# Give the independent post-update check its own rate-limit bucket.
-final_interface=$(php -r '
-  require "wp-load.php";
-  $salt = wp_salt("auth");
-  $initial = substr(hash_hmac("sha256", "127.0.0.1", $salt), 0, 2);
-  for ($i = 2; $i < 255; $i++) {
-    $ip = "127.0.0.$i";
-    if (substr(hash_hmac("sha256", $ip, $salt), 0, 2) !== $initial) {
-      echo $ip;
-      exit;
-    }
-  }
-  exit(1);
-')
-curl --interface "$final_interface" -fsS -H 'Accept: application/json' -H "Authorization: Bearer $token" "$url" > "$sandbox/status.json"
+# Start the post-update check with fresh, fixture-local rate-limit state.
+find "$sandbox/rate" -type f -delete
+curl -fsS -H 'Accept: application/json' -H "Authorization: Bearer $token" "$url" > "$sandbox/status.json"
 jq -e --arg version "$release_version" '.connector_version == $version and .api_version == "1"' "$sandbox/status.json" >/dev/null
 "$SCHEMA_PYTHON" "$root/tests/validate-status.py" "$sandbox/status.json"
 
 kill "$server_pid"
 wait "$server_pid" 2>/dev/null || true
 server_pid=''
-sed -i 's@https://127.0.0.1:8099@http://127.0.0.1:8099@g' wp-config.php
+sed 's@https://127.0.0.1:8099@http://127.0.0.1:8099@g' wp-config.php > "$sandbox/wp-config-browser.php"
+mv "$sandbox/wp-config-browser.php" wp-config.php
 CMSMANAGER_BROWSER=1 php -S 127.0.0.1:8099 "$root/tests/serve.php" > "$sandbox/browser-server.log" 2>&1 &
 server_pid=$!
 for attempt in {1..15}; do

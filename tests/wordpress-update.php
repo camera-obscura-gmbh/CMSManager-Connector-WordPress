@@ -100,4 +100,23 @@ $result = $upgrader->bulk_upgrade([$plugin]);
 check(is_array($result[$plugin] ?? null), 'Native WordPress upgrade did not succeed: ' . print_r($upgrader->skin->get_errors()->get_error_messages(), true));
 check(get_plugin_data(WP_PLUGIN_DIR . '/' . $plugin, false, false)['Version'] === $metadata['version'], 'The expected version was not installed');
 check(is_plugin_active($plugin) && get_option('cmsmanager_connector_settings') === $settings, 'The activation state or saved token changed');
+
+// Keep the fixture plugin active for the subsequent REST check.
+$other = 'another/another.php';
+$otherOffer = (object) ['new_version' => '2.0.0'];
+set_site_transient('update_plugins', (object) [
+    'last_checked' => time(),
+    'response' => [$plugin => $offer, $other => $otherOffer],
+    'no_update' => [$plugin => $offer, $other => $otherOffer],
+]);
+set_site_transient(UPDATE_CACHE, $metadata);
+set_site_transient(UPDATE_RETRY, 1, MINUTE_IN_SECONDS);
+deactivate_plugins($plugin);
+$cached = get_site_transient('update_plugins');
+check(!isset($cached->response[$plugin]) && !isset($cached->no_update[$plugin]), 'Deactivation left a cached Connector offer');
+check(($cached->response[$other] ?? null) == $otherOffer && ($cached->no_update[$other] ?? null) == $otherOffer,
+    'Deactivation changed the cached state of another plugin');
+check(get_site_transient(UPDATE_CACHE) === false && get_site_transient(UPDATE_RETRY) === false,
+    'Deactivation left the Connector release metadata cache');
+check(activate_plugin($plugin) === null, 'The Connector could not be reactivated after the deactivation check');
 echo "Native WordPress discovery, cache, source checks, ZIP validation and upgrade passed.\n";
