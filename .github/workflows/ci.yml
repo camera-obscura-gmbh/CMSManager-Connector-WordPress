@@ -7,12 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       prepare_release:
-        description: Create a release draft for an existing version tag
+        description: Prepare a checked release and wait for publication approval
         type: boolean
         default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.prepare_release && 'connector-release' || github.run_id }}
 
 jobs:
   integration:
@@ -51,12 +54,19 @@ jobs:
           sh scripts/build.sh "$RUNNER_TEMP/connector"
           sh scripts/build.sh "$RUNNER_TEMP/rebuild"
           diff -r "$RUNNER_TEMP/connector" "$RUNNER_TEMP/rebuild"
-          cd "$RUNNER_TEMP/connector"
-          sha256sum -c SHA256SUMS
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            package=("$RUNNER_TEMP/connector"/cmsmanager-wordpress-*.zip)
+            version=${package[0]##*/}
+            tag="v${version#cmsmanager-wordpress-}"
+            tag=${tag%.zip}
+          fi
+          python3 scripts/release-metadata.py "$RUNNER_TEMP/connector" --verify-tag "$tag"
       - name: Test the installed connector and native update
         env:
           CMS_VERSION: ${{ matrix.version }}
-          CMS_DB_PORT: ${{ job.services.database.ports[3306] }}
+          CMS_DB_PORT: ${{ job.services.database.ports['3306'] }}
           CMS_DB_PASSWORD: ci-fixture-db
           SCHEMA_PYTHON: ${{ runner.temp }}/schema/bin/python
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/browser/node_modules/playwright/index.mjs
@@ -71,7 +81,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Save tested release files
-        if: matrix.version == '7.1.5'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.0
         with:
           name: connector-release
@@ -83,13 +92,25 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && startsWith(github.ref, 'refs/tags/v')
     needs: integration
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require successful CI for the exact commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          checked=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" \
+            --jq 'any(.workflow_runs[]; .conclusion == "success")')
+          test "$checked" = true
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: connector-release
@@ -98,10 +119,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist
-          sha256sum -c SHA256SUMS
-          expected="cmsmanager-wordpress-${GITHUB_REF_NAME#v}.zip"
-          test -f "$expected"
-          test -f update.json
-          gh release create "$GITHUB_REF_NAME" "$expected" update.json SHA256SUMS \
-            --verify-tag --draft --title "$GITHUB_REF_NAME" --notes-from-tag
+          python3 scripts/release-metadata.py dist --verify-tag "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" "dist/cmsmanager-wordpress-${GITHUB_REF_NAME#v}.zip" \
+            "dist/update.json" dist/SHA256SUMS --verify-tag --draft --title "$GITHUB_REF_NAME" --notes-from-tag
+
+  release-publish:
+    needs: release-draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: connector-release
+    permissions:
+      contents: write
+    steps:
+      - name: Require the configured release environment
+        env:
+          RELEASE_ENVIRONMENT_READY: ${{ vars.CONNECTOR_RELEASE_READY }}
+        run: test "$RELEASE_ENVIRONMENT_READY" = true
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: connector-release
+          path: dist
+      - name: Verify the draft and publish the tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft
+          diff -r dist draft
+          python3 scripts/release-metadata.py draft --verify-tag "$GITHUB_REF_NAME"
+          gh release edit "$GITHUB_REF_NAME" --verify-tag --draft=false --latest
+          test "$(gh release view "$GITHUB_REF_NAME" --json isImmutable --jq .isImmutable)" = true
+      - name: Verify the public update feed and download
+        run: |
+          for delay in 1 4 10; do
+            if python3 scripts/release-metadata.py dist --verify-tag "$GITHUB_REF_NAME" --published; then
+              exit 0
+            fi
+            sleep "$delay"
+          done
+          exit 1

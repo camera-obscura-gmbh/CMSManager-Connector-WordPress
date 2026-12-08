@@ -106,6 +106,17 @@ function ownPluginFile(): string
     return plugin_basename(__DIR__ . '/cmsmanager-connector.php');
 }
 
+register_deactivation_hook(__DIR__ . '/cmsmanager-connector.php', static function (): void {
+    $updates = get_site_transient('update_plugins');
+    $plugin = ownPluginFile();
+    if (isset($updates->response[$plugin]) || isset($updates->no_update[$plugin])) {
+        unset($updates->response[$plugin], $updates->no_update[$plugin]);
+        set_site_transient('update_plugins', $updates);
+    }
+    delete_site_transient(UPDATE_CACHE);
+    delete_site_transient(UPDATE_RETRY);
+});
+
 add_filter('update_plugins_github.com', static function ($offer, array $plugin, string $file) {
     if ($file !== ownPluginFile() || ($plugin['UpdateURI'] ?? '') !== UPDATE_REPO) {
         return $offer;
