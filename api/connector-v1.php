@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CMSManager\ConnectorV1;
 
+defined('ABSPATH') || exit;
+
 function newToken(): string
 {
     return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
@@ -31,23 +33,32 @@ function plainText(mixed $value, int $limit = 128): ?string
     return $match[0];
 }
 
-/**
- * Bound storage and serialize concurrent requests in each slot. Use only the
- * server-provided client address and keep rate state outside the CMS web root.
- */
-function rateLimit(string $siteSecret, string $remote): int
+function rateDirectoryPath(string $siteSecret): string
+{
+    return sys_get_temp_dir() . '/cmsmanager-' . hash_hmac('sha256', __DIR__, $siteSecret);
+}
+
+function rateDirectory(string $siteSecret): ?string
 {
     if ($siteSecret === '') {
-        return 503;
+        return null;
     }
-    $directory = sys_get_temp_dir() . '/cmsmanager-' . hash_hmac('sha256', __DIR__, $siteSecret);
+    $directory = rateDirectoryPath($siteSecret);
     if (!is_dir($directory) && !@mkdir($directory, 0700) && !is_dir($directory)) {
+        return null;
+    }
+    return !is_link($directory) && is_writable($directory) ? $directory : null;
+}
+
+function rateLimit(string $siteSecret, bool $authenticated, string $remote): int
+{
+    $directory = rateDirectory($siteSecret);
+    if ($directory === null) {
         return 503;
     }
-    if (is_link($directory) || !is_writable($directory)) {
-        return 503;
-    }
-    $bucket = substr(hash_hmac('sha256', $remote, $siteSecret), 0, 2);
+    // Unknown clients share a fixed set of slots. Valid credentials use a separate site-wide budget.
+    $address = filter_var($remote, FILTER_VALIDATE_IP) ? inet_pton($remote) : '';
+    $bucket = $authenticated ? 'authenticated' : substr(hash_hmac('sha256', $address, $siteSecret), 0, 2);
     $file = @fopen($directory . '/' . $bucket, 'c+b');
     if ($file === false) {
         return 503;
@@ -73,25 +84,55 @@ function rateLimit(string $siteSecret, string $remote): int
     }
 }
 
+/** @return resource|429|503 A request owns the slot until it closes the file. */
+function acquireStatusSlot(string $siteSecret): mixed
+{
+    $directory = rateDirectory($siteSecret);
+    if ($directory === null) {
+        return 503;
+    }
+    for ($slot = 0; $slot < 4; ++$slot) {
+        $file = @fopen($directory . '/status-' . $slot, 'c+b');
+        if ($file === false) {
+            return 503;
+        }
+        if (flock($file, LOCK_EX | LOCK_NB, $busy)) {
+            return $file;
+        }
+        fclose($file);
+        if (!$busy) {
+            return 503;
+        }
+    }
+    return 429;
+}
+
+/** @return array{0:int,1:string,2:string} */
+function rateError(int $status): array
+{
+    return $status === 429
+        ? [429, 'rate_limit', 'Too many requests.']
+        : [503, 'rate_limit_unavailable', 'Rate limiting is unavailable.'];
+}
+
 /** @return array{0:int,1:string,2:string} */
 function authorize(bool $https, bool $enabled, string $storedHash, string $authorization, string $siteSecret, string $remote): array
 {
     if (!$https) {
         return [403, 'https_required', 'HTTPS is required.'];
     }
-    $limit = rateLimit($siteSecret, $remote);
-    if ($limit === 429) {
-        return [429, 'rate_limit', 'Too many requests.'];
-    }
-    if ($limit !== 200) {
-        return [503, 'rate_limit_unavailable', 'Rate limiting is unavailable.'];
-    }
     if (!$enabled) {
         return [403, 'connector_disabled', 'The connector is disabled.'];
     }
-    $validHeader = preg_match('/^Bearer ([A-Za-z0-9_-]{43})$/iD', $authorization, $match) === 1;
+    $match = [];
+    $validHeader = strlen($authorization) === 50 && preg_match('/^Bearer ([A-Za-z0-9_-]{43})$/iD', $authorization, $match) === 1;
     $validHash = preg_match('/^[a-f0-9]{64}$/D', $storedHash) === 1;
     $matches = hash_equals($validHash ? $storedHash : str_repeat('0', 64), tokenHash($match[1] ?? ''));
-    return $validHeader && $validHash && $matches
+    $authenticated = $validHeader && $validHash && $matches;
+    $limit = rateLimit($siteSecret, $authenticated, $remote);
+    if ($limit !== 200) {
+        return rateError($limit);
+    }
+    return $authenticated
         ? [200, '', ''] : [401, 'invalid_token', 'The bearer token is missing or invalid.'];
 }

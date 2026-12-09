@@ -35,7 +35,7 @@ try {
   const details = page.frameLocator('#TB_iframeContent');
   await details.getByRole('heading', { name: 'Lesende REST-API' }).waitFor();
   const content = await details.locator('#section-description').innerText();
-  for (const label of ['Installierte Version 1.1.0', 'camera obscura', 'GPL-2.0-or-later', 'WordPress ab 7.1', 'PHP ab 8.3', 'CMSManager-API v1']) {
+  for (const label of ['Installierte Version 1.2.0', 'camera obscura', 'GPL-2.0-or-later', 'WordPress ab 7.1', 'PHP ab 8.3', 'CMSManager-API v1']) {
     assert.ok(content.includes(label), label);
   }
   const repo = 'https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress';
@@ -47,7 +47,7 @@ try {
   await details.locator('#section-installation').getByText(/erzeuge ein Token/).waitFor();
   await details.locator('a[name="changelog"]').click();
   await details.getByRole('heading', { name: 'Versionshistorie' }).waitFor();
-  await details.locator('#section-changelog').getByRole('heading', { name: '1.1.0', exact: true }).waitFor();
+  await details.locator('#section-changelog').getByRole('heading', { name: '1.2.0', exact: true }).waitFor();
   await page.screenshot({ path: output + '/changelog.png' });
   console.log('Plugin row, settings route, and native plugin information tabs passed.');
 } finally {

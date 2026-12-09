@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Sichere Anbindung dieser WordPress-Website an CMSManager zur zentralen Erfassung von System- und Erweiterungsinformationen.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: camera obscura
  * Author URI: https://camera-obscura.agency
  * Requires at least: 7.1
@@ -18,34 +18,30 @@ namespace CMSManager\WordPress;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
+use function CMSManager\ConnectorV1\acquireStatusSlot;
 use function CMSManager\ConnectorV1\authorize;
 use function CMSManager\ConnectorV1\newToken;
 use function CMSManager\ConnectorV1\plainText;
+use function CMSManager\ConnectorV1\rateError;
 use function CMSManager\ConnectorV1\tokenHash;
 use function CMSManager\ConnectorV1\utc;
 
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/connector-v1.php';
+require_once __DIR__ . '/storage.php';
 
 require_once __DIR__ . '/updates.php';
 require_once __DIR__ . '/plugin-details.php';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const API_VERSION = '1';
 const ROUTE = '/cmsmanager/v1/status';
-const SETTINGS = 'cmsmanager_connector_settings';
-const LAST_ACCESS = 'cmsmanager_connector_last_access';
-const ADMIN_UPDATES = 'cmsmanager_connector_admin_updates';
-const LAST_UPDATE_SOURCE = 'cmsmanager_connector_last_update_source';
-const LAST_UPDATE_DIAGNOSTICS = 'cmsmanager_connector_last_update_diagnostics';
-const CHECKED_UPDATES_PREFIX = 'cmsmanager_connector_checked_';
-const REFRESH_ATTEMPT_PREFIX = 'cmsmanager_connector_refresh_';
 
 add_action('rest_api_init', static function (): void {
     register_rest_route('cmsmanager/v1', '/status', [
         'methods' => 'GET',
         'permission_callback' => __NAMESPACE__ . '\\permission',
-        'callback' => __NAMESPACE__ . '\\status',
+        'callback' => __NAMESPACE__ . '\\serveStatus',
     ]);
 });
 add_filter('rest_post_dispatch', static function (WP_REST_Response $response, $server, WP_REST_Request $request): WP_REST_Response {
@@ -73,19 +69,82 @@ foreach (['wp_version_check' => 'update_core', 'wp_update_plugins' => 'update_pl
     }, 100);
 }
 
+function storedSettings(): ?string
+{
+    global $wpdb;
+    // Credential decisions must see the stored value even with a persistent options cache.
+    $row = $wpdb->get_row($wpdb->prepare("SELECT option_value FROM $wpdb->options WHERE option_name = %s", SETTINGS));
+    return $row->option_value ?? null;
+}
+
 function settings(): array
 {
-    return (array) get_option(SETTINGS, []);
+    return (array) maybe_unserialize(storedSettings());
+}
+
+/** Re-read and retry if another request changed the option before this write. */
+function changeSettings(string $action, ?string $token): bool
+{
+    global $wpdb;
+    for ($attempt = 0; $attempt < 5; ++$attempt) {
+        $stored = storedSettings();
+        if ($wpdb->last_error !== '') {
+            return false;
+        }
+        $next = (array) maybe_unserialize($stored);
+        if ($action === 'rotate') {
+            $next['hash'] = tokenHash($token);
+        } elseif ($action === 'revoke') {
+            unset($next['hash']);
+        } else {
+            $next['enabled'] = $action === 'enable';
+        }
+        $value = maybe_serialize($next);
+        if ($value === $stored) {
+            return true;
+        }
+        $changed = $stored === null
+            ? $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO $wpdb->options (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+                SETTINGS, $value
+            ))
+            : $wpdb->update($wpdb->options, ['option_value' => $value], ['option_name' => SETTINGS, 'option_value' => $stored]);
+        if ($changed === false) {
+            return false;
+        }
+        if ($changed === 1) {
+            foreach ([SETTINGS, 'notoptions', 'alloptions'] as $key) {
+                wp_cache_delete($key, 'options');
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 function permission(WP_REST_Request $request): bool|WP_Error
 {
-    $settings = settings();
+    $https = is_ssl();
+    $settings = $https ? settings() : [];
     [$code, $error, $message] = authorize(
-        is_ssl(), (bool) ($settings['enabled'] ?? false), (string) ($settings['hash'] ?? ''),
-        (string) $request->get_header('authorization'), wp_salt('auth'), (string) ($_SERVER['REMOTE_ADDR'] ?? '')
+        $https, (bool) ($settings['enabled'] ?? false), (string) ($settings['hash'] ?? ''),
+        (string) $request->get_header('authorization'), rateSecret(), (string) ($_SERVER['REMOTE_ADDR'] ?? '')
     );
     return $code === 200 ? true : new WP_Error($error, $message, ['status' => $code]);
+}
+
+function serveStatus(): WP_REST_Response|WP_Error
+{
+    $slot = acquireStatusSlot(rateSecret());
+    if (!is_resource($slot)) {
+        [$code, $error, $message] = rateError($slot);
+        return new WP_Error($error, $message, ['status' => $code]);
+    }
+    try {
+        return status();
+    } finally {
+        fclose($slot);
+    }
 }
 
 function candidate(object $update): ?string
@@ -273,11 +332,18 @@ function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mi
 function refreshUpdateCache(string $name, callable $check, mixed $cache, array $statuses, int $deadline, array &$diagnostics): mixed
 {
     $now = time();
-    $age = $now - (int) ($cache->last_checked ?? 0);
+    $checked = (int) ($cache->last_checked ?? 0);
+    $age = $now - $checked;
+    $option = REFRESH_ATTEMPT_PREFIX . $name;
+    // A structured value marks an attempt without confirmed results. Legacy timestamps only throttle retries.
+    $attempt = get_option($option, 0);
+    $lastAttempt = is_array($attempt) ? (int) ($attempt['at'] ?? 0) : (int) $attempt;
+    $diagnostics[$name]['unconfirmed'] = is_array($attempt) && $lastAttempt >= $checked;
     $snapshotSource = $diagnostics[$name]['used_check'] ?? null;
     $retryIncompleteSnapshot = in_array(null, $statuses, true) && !in_array(true, $statuses, true)
         && ($snapshotSource === 'background' || ($snapshotSource === 'active' && $age >= HOUR_IN_SECONDS));
-    if (!$retryIncompleteSnapshot && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
+    if (!$retryIncompleteSnapshot && !$diagnostics[$name]['unconfirmed']
+        && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
         $diagnostics[$name]['refresh'] = 'Vorhandenen Prüfstand verwendet';
         return $cache;
     }
@@ -287,48 +353,75 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
         return $cache;
     }
 
-    $option = REFRESH_ATTEMPT_PREFIX . $name;
-    if ((int) get_option($option, 0) > $now - 5 * MINUTE_IN_SECONDS) {
+    if ($lastAttempt > $now - 5 * MINUTE_IN_SECONDS) {
         $diagnostics[$name]['refresh'] = 'Wartezeit nach dem letzten Suchversuch';
         return $cache;
     }
-    if (!update_option($option, $now, false)) {
+    if (!update_option($option, ['at' => $now], false)) {
         $diagnostics[$name]['refresh'] = 'Suchversuch konnte nicht vorgemerkt werden';
         return $cache;
     }
 
+    $previous = get_site_transient($name);
+    if (is_object($previous)) {
+        $previous = clone $previous;
+    }
     $writes = 0;
     $result = null;
+    $received = false;
     $coverageConfirmed = false;
-    $capture = static function (mixed $value) use (&$writes, &$result, &$coverageConfirmed): mixed {
-        // WordPress first writes its attempt timestamp, then writes the completed check results.
-        if (++$writes > 1 && (hasUpdateData($value) || ($coverageConfirmed && !empty($value->checked)
+    $capture = static function (mixed $value) use ($previous, &$writes, &$result, &$received, &$coverageConfirmed): mixed {
+        // The Connector tracks attempts separately. Keep the native cache until WordPress has usable results.
+        if (++$writes === 1 || !$received || (!hasUpdateData($value) && !($coverageConfirmed && !empty($value->checked)
             && is_array($value->response ?? null) && is_array($value->no_update ?? null)))) {
-            $result = $value;
-            if ($coverageConfirmed) {
-                $result = clone $value;
-                $result->coverage_confirmed = true;
-            }
+            return $previous;
+        }
+        $result = $value;
+        if ($coverageConfirmed) {
+            $result = clone $value;
+            $result->coverage_confirmed = true;
         }
         return $value;
     };
-    $limit = static function (array $args) use ($deadline): array {
+    $paths = [
+        'update_core' => '/core/version-check/1.7/',
+        'update_plugins' => '/plugins/update-check/1.1/',
+        'update_themes' => '/themes/update-check/1.1/',
+    ];
+    $isWordPressCheck = static fn(array $url): bool => strtolower($url['host'] ?? '') === 'api.wordpress.org'
+        && in_array($url['path'] ?? '', $paths, true);
+    $limit = static function (array $args, string $url) use ($deadline, $isWordPressCheck): array {
         $remaining = ($deadline - hrtime(true)) / 1e9;
         $args['timeout'] = min((float) $args['timeout'], 2.0, max(0.1, $remaining));
+        if ($isWordPressCheck((array) wp_parse_url($url))) {
+            $args['redirection'] = 0;
+        }
         return $args;
     };
     $extensionType = match ($name) {
         'update_plugins' => 'plugins', 'update_themes' => 'themes', default => null,
     };
-    $observeResponse = static function (mixed $response, array $args, string $url) use ($extensionType, &$coverageConfirmed): mixed {
-        if ($extensionType !== null && $url === "https://api.wordpress.org/$extensionType/update-check/1.1/"
-            && is_array($response) && wp_remote_retrieve_response_code($response) === 200) {
+    $observeResponse = static function (mixed $response, array $args, string $url) use ($extensionType, $paths, $name, &$received, &$coverageConfirmed): mixed {
+        $target = wp_parse_url($url);
+        if (($target['scheme'] ?? '') !== 'https' || ($target['host'] ?? '') !== 'api.wordpress.org'
+            || ($target['path'] ?? '') !== $paths[$name]
+            || !is_array($response) || wp_remote_retrieve_response_code($response) !== 200) {
+            return $response;
+        }
+        if ($extensionType === null) {
+            $received = true;
+        } else {
             $body = json_decode(wp_remote_retrieve_body($response), true);
             $coverageConfirmed = is_array($body[$extensionType] ?? null) && is_array($body['no_update'] ?? null);
+            $received = $coverageConfirmed;
         }
         return $response;
     };
-    $stop = static function (mixed $response, array $args, string $url) use ($deadline, $observeResponse): mixed {
+    $stop = static function (mixed $response, array $args, string $url) use ($deadline, $isWordPressCheck, $observeResponse): mixed {
+        $target = (array) wp_parse_url($url);
+        if ($isWordPressCheck($target) && ($target['scheme'] ?? '') !== 'https') {
+            return new WP_Error('cmsmanager_update_https_required', 'WordPress.org update checks require HTTPS.');
+        }
         return hrtime(true) >= $deadline ? new WP_Error('cmsmanager_update_timeout', 'Update check timed out.')
             : $observeResponse($response, $args, $url);
     };
@@ -348,7 +441,7 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
         add_filter($readFilter, $forceFirstRead, PHP_INT_MAX);
     }
     add_filter($filter, $capture, PHP_INT_MAX);
-    add_filter('http_request_args', $limit, PHP_INT_MAX);
+    add_filter('http_request_args', $limit, PHP_INT_MAX, 2);
     add_filter('pre_http_request', $stop, PHP_INT_MAX, 3);
     add_filter('http_response', $observeResponse, PHP_INT_MAX, 3);
     try {
@@ -361,9 +454,11 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
         remove_filter('http_response', $observeResponse, PHP_INT_MAX);
     }
 
+    $diagnostics[$name]['unconfirmed'] = $result === null;
     $diagnostics[$name]['refresh'] = $result !== null ? cacheSummary($result) : 'Suche ohne verwertbares Ergebnis';
     if ($result !== null) {
         saveCheckedUpdates($name, $result, true);
+        update_option($option, $now, false);
         $diagnostics[$name]['used_check'] = 'active';
         return $result;
     }
@@ -417,10 +512,24 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
             $themes = $newThemes;
         }
     }
+    if (!empty($diagnostics['update_core']['unconfirmed']) && $available === false) {
+        [$latest, $available] = [null, null];
+    }
+    $extensions = array_merge($pluginInventory, $themeInventory);
+    foreach ($extensions as &$row) {
+        $group = $row['type'] === 'theme' ? 'update_themes' : 'update_plugins';
+        if (!empty($diagnostics[$group]['unconfirmed'])) {
+            if ($row['update_available'] === false) {
+                $row['latest_version'] = $row['update_available'] = null;
+            }
+            unset($row['update_check']);
+        }
+    }
+    unset($row);
     return [
         'api_version' => API_VERSION, 'connector_version' => VERSION, 'collected_at' => utc(time()),
         'cms' => ['type' => 'wordpress', 'version' => $version, 'latest_version' => $latest, 'update_available' => $available],
-        'system' => ['php_version' => PHP_VERSION], 'extensions' => array_merge($pluginInventory, $themeInventory),
+        'system' => ['php_version' => PHP_VERSION], 'extensions' => $extensions,
         'update_cache' => ['core_checked_at' => utc((int) ($core->last_checked ?? 0)),
             'extensions_checked_at' => utc((int) ($plugins->last_checked ?? 0)),
             'themes_checked_at' => utc((int) ($themes->last_checked ?? 0))],
@@ -500,7 +609,11 @@ function status(): WP_REST_Response
         $labels = ['update_core' => 'CMS', 'update_plugins' => 'Plugins', 'update_themes' => 'Themes'];
         $sources[] = 'Gespeicherter WordPress-Cache (' . implode(', ', array_intersect_key($labels, array_flip($storedGroups))) . ')';
     }
-    $checks = array_column($diagnostics, 'used_check');
+    $confirmed = array_filter($diagnostics, static fn(array $group): bool => empty($group['unconfirmed']));
+    $checks = array_column($confirmed, 'used_check');
+    if (count($confirmed) !== count($diagnostics)) {
+        $sources[] = 'Gespeicherter Prüfstand ohne erneute Bestätigung';
+    }
     if (in_array('active', $checks, true)) {
         $sources[] = 'Aktive WordPress-Update-Suche';
     }
@@ -528,33 +641,24 @@ function adminPage(): void
         wp_die('Keine Berechtigung.', '', ['response' => 403]);
     }
     nocache_headers();
-    $settings = settings();
     $plain = null;
     $updateCount = null;
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         check_admin_referer('cmsmanager_connector_manage');
         $action = isset($_POST['cmsmanager_action']) && is_string($_POST['cmsmanager_action'])
             ? sanitize_key(wp_unslash($_POST['cmsmanager_action'])) : '';
-        switch ($action) {
-            case 'capture_updates':
-                $updateCount = captureAdminUpdates();
-                break;
-            case 'rotate':
-                $plain = newToken();
-                $settings['hash'] = tokenHash($plain);
-                break;
-            case 'revoke':
-                unset($settings['hash']);
-                break;
-            case 'enable':
-            case 'disable':
-                $settings['enabled'] = $action === 'enable';
-                break;
-            default:
-                wp_die('Unbekannte Aktion.', '', ['response' => 400]);
+        if ($action === 'capture_updates') {
+            $updateCount = captureAdminUpdates();
+        } elseif (in_array($action, ['rotate', 'revoke', 'enable', 'disable'], true)) {
+            $plain = $action === 'rotate' ? newToken() : null;
+            if (!changeSettings($action, $plain)) {
+                wp_die('Die Einstellungen konnten nicht gespeichert werden. Bitte versuche es erneut.', '', ['response' => 503]);
+            }
+        } else {
+            wp_die('Unbekannte Aktion.', '', ['response' => 400]);
         }
-        update_option(SETTINGS, $settings, false);
     }
+    $settings = settings();
     $enabled = (bool) ($settings['enabled'] ?? false);
     $diagnostics = (array) get_option(LAST_UPDATE_DIAGNOSTICS, []);
     $source = $diagnostics['source'] ?? (string) get_option(LAST_UPDATE_SOURCE, 'Noch nicht erfasst');

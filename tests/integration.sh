@@ -11,12 +11,15 @@ cleanup() {
   rm -rf "$sandbox"
 }
 trap cleanup EXIT
+php -d "sys_temp_dir=$sandbox" "$root/tests/connector-rate-limit.php"
 token=$(php -r 'echo rtrim(strtr(base64_encode(random_bytes(32)), "+/", "-_"), "=");')
 admin_password=$(php -r 'echo bin2hex(random_bytes(16)) . "aZ9!";')
   curl -fsSL --retry 2 "https://wordpress.org/wordpress-$version.zip" -o "$sandbox/cms.zip"
   unzip -q "$sandbox/cms.zip" -d "$sandbox"
   cd "$sandbox/wordpress"
   unzip -q "$output"/cmsmanager-wordpress-*.zip -d wp-content/plugins
+  php -r 'require $argv[1]; exit(1);' wp-content/plugins/cmsmanager-connector/connector-v1.php
+  php -r 'define("ABSPATH", getcwd()); require $argv[1]; exit(1);' wp-content/plugins/cmsmanager-connector/uninstall.php
   cat > wp-config.php <<'PHP'
 <?php
 define('DB_NAME', 'cmsmanager');
@@ -32,6 +35,7 @@ $table_prefix = 'cms_';
 require_once __DIR__ . '/wp-settings.php';
 PHP
   php "$root/tests/wordpress-setup.php" "$admin_password" "$token"
+  php -d "sys_temp_dir=$sandbox" "$root/tests/wordpress-settings.php"
   php -r '
     require "wp-load.php";
     foreach (["update_core", "update_plugins", "update_themes"] as $name) {
@@ -320,6 +324,7 @@ jq -e --arg cms "$cms" --arg version "$version" \
       "$SCHEMA_PYTHON" "$root/tests/validate-status.py" "$sandbox/status.json"
     fi
   done
+php "$root/tests/wordpress-status-transport.php"
 release_version=$(jq -er .version "$output/update.json")
 "$SCHEMA_PYTHON" - "$release_version" <<'PY'
 from pathlib import Path
@@ -349,3 +354,10 @@ for attempt in {1..15}; do
   sleep 1
 done
 CMSMANAGER_BROWSER_PASSWORD="$admin_password" node "$root/tests/plugin-details.mjs"
+
+kill "$server_pid"
+wait "$server_pid" 2>/dev/null || true
+server_pid=''
+php -d "sys_temp_dir=$sandbox" "$root/tests/wordpress-uninstall.php" | grep -Fx 'WordPress uninstall passed (single site).'
+php "$root/tests/wordpress-uninstall.php" prepare-network
+php -d "sys_temp_dir=$sandbox" "$root/tests/wordpress-uninstall.php" multisite | grep -Fx 'WordPress uninstall passed (Multisite).'

@@ -10,8 +10,6 @@ defined('ABSPATH') || exit;
 
 const UPDATE_REPO = 'https://github.com/camera-obscura-gmbh/CMSManager-Connector-WordPress';
 const UPDATE_FEED = UPDATE_REPO . '/releases/latest/download/update.json';
-const UPDATE_CACHE = 'cmsmanager_connector_release_metadata';
-const UPDATE_RETRY = 'cmsmanager_connector_release_retry';
 const UPDATE_SLUG = 'cmsmanager-connector';
 
 function releasePackage(string $version): string
@@ -101,21 +99,7 @@ function releaseMetadata(): ?array
     return $release;
 }
 
-function ownPluginFile(): string
-{
-    return plugin_basename(__DIR__ . '/cmsmanager-connector.php');
-}
-
-register_deactivation_hook(__DIR__ . '/cmsmanager-connector.php', static function (): void {
-    $updates = get_site_transient('update_plugins');
-    $plugin = ownPluginFile();
-    if (isset($updates->response[$plugin]) || isset($updates->no_update[$plugin])) {
-        unset($updates->response[$plugin], $updates->no_update[$plugin]);
-        set_site_transient('update_plugins', $updates);
-    }
-    delete_site_transient(UPDATE_CACHE);
-    delete_site_transient(UPDATE_RETRY);
-});
+register_deactivation_hook(__DIR__ . '/cmsmanager-connector.php', static fn() => clearReleaseCache());
 
 add_filter('update_plugins_github.com', static function ($offer, array $plugin, string $file) {
     if ($file !== ownPluginFile() || ($plugin['UpdateURI'] ?? '') !== UPDATE_REPO) {
