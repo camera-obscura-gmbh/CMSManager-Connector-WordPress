@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Sichere Anbindung dieser WordPress-Website an CMSManager zur zentralen Erfassung von System- und Erweiterungsinformationen.
- * Version: 1.1.0
+ * Version: 1.2.0
  * Author: camera obscura
  * Author URI: https://camera-obscura.agency
  * Requires at least: 7.1
@@ -33,7 +33,7 @@ require_once __DIR__ . '/storage.php';
 require_once __DIR__ . '/updates.php';
 require_once __DIR__ . '/plugin-details.php';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const API_VERSION = '1';
 const ROUTE = '/cmsmanager/v1/status';
 

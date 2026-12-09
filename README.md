@@ -16,7 +16,7 @@ Nach den regulären WordPress-Hintergrundprüfungen übernimmt ein aktiver Conne
 
 Bei einer aktiven Plugin- oder Theme-Suche berücksichtigt WordPress den Cache-Zeitstempel für diesen Versuch als abgelaufen. Der Connector ändert dafür weder die Einstellungen des Objekt-Caches noch löscht er dessen Daten. In der Cache-Diagnose zeigt **Aktive Suche** das Ergebnis oder den Grund für einen übersprungenen Versuch. **An CMSManager gemeldet** zählt die verfügbaren Updates, aktuellen Versionen und unbekannten Ergebnisse je Kategorie.
 
-Ergebnisse der Suche beim Abruf erscheinen als **Aktive WordPress-Update-Suche**. Der Connector speichert den Prüfzeitpunkt und die benötigten Versionsangaben, damit auch der nächste Abruf sie bei leerem WordPress-Cache verwenden kann.
+Ergebnisse der Suche beim Abruf erscheinen als **Aktive WordPress-Update-Suche**. Der Connector speichert den Prüfzeitpunkt und die benötigten Versionsangaben, damit auch der nächste Abruf sie bei leerem WordPress-Cache verwenden kann. Verfügbare Angebote bleiben bei einem fehlgeschlagenen Abruf erhalten. Zuvor als aktuell gemeldete Versionen erscheinen bis zur erneuten Bestätigung als unbekannt.
 
 ## Daten auf der WordPress-Seite
 
@@ -24,9 +24,11 @@ Der Connector speichert den Token-Hash und den Aktivierungsstatus als WordPress-
 
 Für einen gezielten Versionsvergleich kannst du unter **Plugins → Plugin hochladen** das passende Connector-ZIP aus dem gewünschten CI-Lauf hochladen und **Aktuelle Version durch hochgeladene ersetzen** wählen. Beim Austausch des Plugins bleibt das in den Einstellungen gespeicherte Token erhalten. Eine erneute erfolgreiche Abfrage in CMSManager aktualisiert dort den gespeicherten Stand.
 
+Beim endgültigen Löschen über WordPress werden die Einstellungen, der Token-Hash und die eigenen Prüfdaten entfernt. In Multisite gilt das für die Sites des aktuellen Netzwerks. Bei gewöhnlicher Deaktivierung und bei Aktualisierungen bleibt die Konfiguration erhalten.
+
 ## Updates
 
-Installiere Version 1.1.0 zunächst über die reguläre ZIP-Installation des CMS. Weitere Versionen erscheinen unter **Plugins**. Automatische Updates kannst du dort wie bei anderen Plugins aktivieren. Bei regulären Updates bleiben die gespeicherten Einstellungen und das Token erhalten.
+Installiere Version 1.2.0 bei einer Erstinstallation über die reguläre ZIP-Installation von WordPress. Wenn Version 1.1.0 bereits installiert ist, kannst du über die WordPress-Pluginverwaltung auf 1.2.0 aktualisieren. Weitere Versionen erscheinen unter **Plugins**. Automatische Updates kannst du dort wie bei anderen Plugins aktivieren. Bei regulären Updates bleiben die gespeicherten Einstellungen und das Token erhalten.
 
 Die Update-Dateien stammen aus dem öffentlichen GitHub-Repository dieses Connectors. Sie werden ohne CMSManager-Token abgerufen. Bei vorübergehenden Fehlern kannst du die Update-Prüfung später erneut starten.
 

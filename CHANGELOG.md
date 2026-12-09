@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 1.2.0
+
+- Aktive Update-Prüfungen für WordPress, Plugins und Themes über HTTPS. Bei einem fehlgeschlagenen Abruf bleiben bekannte Angebote und Prüfzeitpunkte erhalten.
+- Zuverlässige Token-Verwaltung bei gleichzeitigen Änderungen im WordPress-Adminbereich.
+- Getrennte Kontingente für gültige und ungültige Anfragen sowie begrenzte parallele Statusabfragen.
+- Bereinigung der Connector-Daten beim Löschen über WordPress, einschließlich Multisite im aktuellen Netzwerk.
+- Veröffentlichung reproduzierbarer, geprüfter Pakete über den abgesicherten Release-Workflow. Die native Update-Funktion und API v1 bleiben kompatibel.
+
 ## 1.1.0
 
 - Die Pluginübersicht verlinkt auf die Einstellungen und zeigt ein deutsches WordPress-Detailfenster mit Installationsanleitung und Versionshistorie.
