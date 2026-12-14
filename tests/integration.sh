@@ -332,6 +332,7 @@ import sys
 
 plugin = Path("wp-content/plugins/cmsmanager-connector/cmsmanager-connector.php")
 plugin.write_text(plugin.read_text().replace(sys.argv[1], "0.0.1"))
+plugin.with_name("CHANGELOG.md").write_text("## 0.0.1\n\n- Installed fixture\n")
 PY
 php "$root/tests/wordpress-update.php" "$output"
 # Start the post-update check with fresh, fixture-local rate-limit state.

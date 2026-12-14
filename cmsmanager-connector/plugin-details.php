@@ -34,6 +34,35 @@ add_filter('plugin_row_meta', static function (array $meta, string $file): array
     return $meta;
 }, 10, 2);
 
+function formatChangelog(mixed $markdown, string $version): string
+{
+    if (!is_string($markdown)) {
+        return '';
+    }
+    $html = '';
+    $count = 0;
+    $hasChanges = false;
+    foreach (explode("\n", $markdown) as $line) {
+        $line = rtrim($line);
+        if (str_starts_with($line, '## ')) {
+            if ($count === 5) {
+                break;
+            }
+            if (!preg_match('/^## ([0-9]+\.[0-9]+\.[0-9]+)(?: .*)?$/D', $line, $match)
+                || ($count === 0 && $match[1] !== $version) || ($count > 0 && !$hasChanges)) {
+                return '';
+            }
+            $count++;
+            $hasChanges = false;
+            $html .= '<h4>' . esc_html(substr($line, 3)) . '</h4>';
+        } elseif ($count && str_starts_with($line, '- ')) {
+            $hasChanges = true;
+            $html .= '<p>' . esc_html(substr($line, 2)) . '</p>';
+        }
+    }
+    return $hasChanges ? $html : '';
+}
+
 add_filter('plugins_api', static function ($result, string $action, $args) {
     if ($action !== 'plugin_information' || ($args->slug ?? '') !== UPDATE_SLUG) {
         return $result;
@@ -71,13 +100,9 @@ add_filter('plugins_api', static function ($result, string $action, $args) {
         . '<li>Wähle in WordPress <strong>Plugins → Installieren → Plugin hochladen</strong> und aktiviere den Connector.</li>'
         . '<li>Öffne <strong>Einstellungen → CMSManager Connector</strong>, aktiviere dort den Zugriff und erzeuge ein Token.</li>'
         . '<li>Hinterlege die HTTPS-Adresse des Endpunkts und das Token in CMSManager.</li></ol>';
-    $changelog = '';
-    foreach (file(__DIR__ . '/CHANGELOG.md', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-        if (str_starts_with($line, '## ')) {
-            $changelog .= '<h4>' . esc_html(substr($line, 3)) . '</h4>';
-        } elseif (str_starts_with($line, '- ')) {
-            $changelog .= '<p>' . esc_html(substr($line, 2)) . '</p>';
-        }
+    $changelog = formatChangelog($release['changelog'] ?? null, $version);
+    if ($changelog === '') {
+        $changelog = formatChangelog(file_get_contents(__DIR__ . '/CHANGELOG.md'), VERSION);
     }
 
     return (object) [
