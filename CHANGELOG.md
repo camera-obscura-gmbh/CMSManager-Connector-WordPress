@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## 1.2.2
+
+- Nach einer Neuinstallation oder einem Versionswechsel von Plugins oder Themes prüft der Connector die betroffene Kategorie beim nächsten Abruf erneut, sobald die fünfminütige Wartezeit abgelaufen ist.
+
 ## 1.2.1
 
 - Das Änderungsprotokoll zeigt die letzten fünf Versionen einschließlich verfügbarer Updates. Ohne aktuelle Update-Informationen erscheint die lokal installierte Versionshistorie.

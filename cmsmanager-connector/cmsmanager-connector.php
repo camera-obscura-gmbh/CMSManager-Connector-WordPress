@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CMSManager Connector
  * Description: Sichere Anbindung dieser WordPress-Website an CMSManager zur zentralen Erfassung von System- und Erweiterungsinformationen.
- * Version: 1.2.1
+ * Version: 1.2.2
  * Author: camera obscura
  * Author URI: https://camera-obscura.agency
  * Requires at least: 7.1
@@ -33,7 +33,7 @@ require_once __DIR__ . '/storage.php';
 require_once __DIR__ . '/updates.php';
 require_once __DIR__ . '/plugin-details.php';
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const API_VERSION = '1';
 const ROUTE = '/cmsmanager/v1/status';
 
@@ -329,8 +329,26 @@ function useCheckedUpdates(string $name, mixed $stored, array &$diagnostics): mi
     return $stored;
 }
 
-function refreshUpdateCache(string $name, callable $check, mixed $cache, array $statuses, int $deadline, array &$diagnostics): mixed
+// Only a version inventory can distinguish a new extension from one without an update source.
+function installedVersionsChanged(mixed $cache, array $installed): bool
 {
+    $checked = (array) ($cache->checked ?? []);
+    if (!$checked) {
+        return false;
+    }
+    foreach ($installed as $id => $version) {
+        $version = plainText($version);
+        if ($version !== null && plainText($checked[$id] ?? null) !== $version) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function refreshUpdateCache(
+    string $name, callable $check, mixed $cache, array $statuses, int $deadline,
+    array &$diagnostics, bool $changed = false
+): mixed {
     $now = time();
     $checked = (int) ($cache->last_checked ?? 0);
     $age = $now - $checked;
@@ -342,7 +360,7 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
     $snapshotSource = $diagnostics[$name]['used_check'] ?? null;
     $retryIncompleteSnapshot = in_array(null, $statuses, true) && !in_array(true, $statuses, true)
         && ($snapshotSource === 'background' || ($snapshotSource === 'active' && $age >= HOUR_IN_SECONDS));
-    if (!$retryIncompleteSnapshot && !$diagnostics[$name]['unconfirmed']
+    if (!$changed && !$retryIncompleteSnapshot && !$diagnostics[$name]['unconfirmed']
         && hasUpdateData($cache) && $age >= 0 && $age < 12 * HOUR_IN_SECONDS) {
         $diagnostics[$name]['refresh'] = 'Vorhandenen Prüfstand verwendet';
         return $cache;
@@ -455,7 +473,8 @@ function refreshUpdateCache(string $name, callable $check, mixed $cache, array $
     }
 
     $diagnostics[$name]['unconfirmed'] = $result === null;
-    $diagnostics[$name]['refresh'] = $result !== null ? cacheSummary($result) : 'Suche ohne verwertbares Ergebnis';
+    $diagnostics[$name]['refresh'] = ($changed ? 'Installation oder Version geändert · ' : '')
+        . ($result !== null ? cacheSummary($result) : 'Suche ohne verwertbares Ergebnis');
     if ($result !== null) {
         saveCheckedUpdates($name, $result, true);
         update_option($option, $now, false);
@@ -496,9 +515,11 @@ function inventory(?array &$storedGroups = null, array &$diagnostics = []): arra
         $deadline = hrtime(true) + 6_000_000_000;
         $newCore = refreshUpdateCache('update_core', static fn() => wp_version_check([], true), $core, [$available], $deadline, $diagnostics);
         $newPlugins = refreshUpdateCache('update_plugins', 'wp_update_plugins', $plugins,
-            array_column($pluginInventory, 'update_available'), $deadline, $diagnostics);
+            array_column($pluginInventory, 'update_available'), $deadline, $diagnostics,
+            installedVersionsChanged($plugins, array_map(static fn($plugin) => $plugin['Version'], $installedPlugins)));
         $newThemes = refreshUpdateCache('update_themes', 'wp_update_themes', $themes,
-            array_column($themeInventory, 'update_available'), $deadline, $diagnostics);
+            array_column($themeInventory, 'update_available'), $deadline, $diagnostics,
+            installedVersionsChanged($themes, array_map(static fn($theme) => $theme->get('Version'), $installedThemes)));
         if ($newCore !== $core) {
             [$latest, $available] = coreUpdate($version, $newCore);
             $core = $newCore;
