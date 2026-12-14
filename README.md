@@ -28,7 +28,7 @@ Beim endgültigen Löschen über WordPress werden die Einstellungen, der Token-H
 
 ## Updates
 
-Installiere Version 1.2.0 bei einer Erstinstallation über die reguläre ZIP-Installation von WordPress. Wenn Version 1.1.0 bereits installiert ist, kannst du über die WordPress-Pluginverwaltung auf 1.2.0 aktualisieren. Weitere Versionen erscheinen unter **Plugins**. Automatische Updates kannst du dort wie bei anderen Plugins aktivieren. Bei regulären Updates bleiben die gespeicherten Einstellungen und das Token erhalten.
+Installiere Version 1.2.1 bei einer Erstinstallation über die reguläre ZIP-Installation von WordPress. Wenn Version 1.2.0 bereits installiert ist, kannst du über die WordPress-Pluginverwaltung auf 1.2.1 aktualisieren. Ab 1.2.1 zeigt das Änderungsprotokoll bis zu fünf Versionen einschließlich des angebotenen Updates an. Weitere Versionen erscheinen unter **Plugins**. Automatische Updates kannst du dort wie bei anderen Plugins aktivieren. Bei regulären Updates bleiben die gespeicherten Einstellungen und das Token erhalten.
 
 Die Update-Dateien stammen aus dem öffentlichen GitHub-Repository dieses Connectors. Sie werden ohne CMSManager-Token abgerufen. Bei vorübergehenden Fehlern kannst du die Update-Prüfung später erneut starten.
 

@@ -2,6 +2,8 @@
 
 Für den Build werden PHP, Python 3, ZIP und eine Shell benötigt. `sh scripts/build.sh dist` baut das Installationspaket und die Prüfsumme. Darauf basierend erzeugt das Skript `update.json`. Derselbe Commit muss unter denselben Build-Werkzeugen dieselben Dateien erzeugen.
 
+Der Build übernimmt die fünf neuesten Abschnitte aus der im ZIP enthaltenen `CHANGELOG.md` in `update.json`. Beginne mit der Paketversion als `## X.Y.Z` und verwende pro Änderung eine Zeile mit `- `. Die gesamte Update-Datei darf höchstens 16 KiB groß sein.
+
 1. Version in Quellcode, Plugin-Header und Changelog abgleichen.
 2. Nach erfolgreicher Pflicht-CI für den zusammengeführten Commit auf `main` einen Tag `vX.Y.Z` genau auf diesen Commit setzen. Den Workflow **Connector CI** für diesen Tag mit **Prepare a checked release and wait for publication approval** starten.
 3. Der Workflow prüft den Tag, testet und baut das Paket reproduzierbar und erstellt daraus den Release-Entwurf.

@@ -19,6 +19,10 @@ FEED = "update.json"
 def build_metadata(package, version, url, digest):
     with zipfile.ZipFile(io.BytesIO(package)) as archive:
         source = archive.read("cmsmanager-connector/cmsmanager-connector.php").decode()
+        changelog = archive.read("cmsmanager-connector/CHANGELOG.md").decode()
+    sections = re.split(r"^## ", changelog, flags=re.M)[1:6]
+    if not sections or sections[0].split()[:1] != [version]:
+        raise ValueError("The changelog must start with the packaged version")
     headers = dict(re.findall(
         r"^ \* (Version|Requires at least|Requires PHP|Tested up to|Update URI): ([^\r\n]+)$",
         source, re.M,
@@ -31,8 +35,12 @@ def build_metadata(package, version, url, digest):
         "schema": 1, "version": version, "package": url, "sha256": digest,
         "requires": headers["Requires at least"], "requires_php": headers["Requires PHP"],
         "tested": headers["Tested up to"],
+        "changelog": "".join("## " + section for section in sections).strip(),
     }
-    return (json.dumps(metadata, indent=2) + "\n").encode("ascii")
+    feed = (json.dumps(metadata, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(feed) > 16 * 1024:
+        raise ValueError("Shorten the changelog to fit the 16 KiB update feed limit")
+    return feed
 
 
 class ReleaseRedirects(HTTPRedirectHandler):

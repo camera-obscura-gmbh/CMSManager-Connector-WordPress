@@ -75,6 +75,20 @@ wp_update_plugins();
 $offer = get_site_transient('update_plugins')->response[$plugin] ?? null;
 check($offer?->new_version === $metadata['version'] && $offer->package === $metadata['package'], 'WordPress did not discover the release');
 check(!isset($offer->autoupdate), 'The plugin overrides the administrator automatic update setting');
+$details = static fn() => apply_filters('plugins_api', false, 'plugin_information', (object) ['slug' => $offer->slug]);
+$history = $details()->sections['changelog'];
+check(substr_count($metadata['changelog'], '## ') === 5 && substr_count($history, '<h4>') === 5
+    && str_contains($history, '<h4>' . $metadata['version'] . '</h4>')
+    && !str_contains($history, 'Installed fixture'), 'The offered changelog was not shown before installation');
+$legacy = $metadata;
+unset($legacy['changelog']);
+foreach ([$legacy, ['changelog' => []] + $legacy, ['changelog' => "## 0.0.2\n- Wrong version"] + $legacy] as $feed) {
+    set_site_transient(UPDATE_CACHE, $feed);
+    $info = $details();
+    check($info->version === $metadata['version'] && str_contains($info->sections['changelog'], 'Installed fixture'),
+        'Missing or invalid history should preserve the offer and show the installed changelog');
+}
+set_site_transient(UPDATE_CACHE, $metadata);
 $automatic = new WP_Automatic_Updater();
 update_site_option('auto_update_plugins', []);
 check(!$automatic->should_update('plugin', $offer, WP_PLUGIN_DIR), 'Automatic updates were enabled without consent');

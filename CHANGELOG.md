@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## 1.2.1
+
+- Das Änderungsprotokoll zeigt die letzten fünf Versionen einschließlich verfügbarer Updates. Ohne aktuelle Update-Informationen erscheint die lokal installierte Versionshistorie.
+
 ## 1.2.0
 
 - Aktive Update-Prüfungen für WordPress, Plugins und Themes über HTTPS. Bei einem fehlgeschlagenen Abruf bleiben bekannte Angebote und Prüfzeitpunkte erhalten.
