@@ -34,4 +34,4 @@ Installiere Version 1.2.2 bei einer Erstinstallation über die reguläre ZIP-Ins
 
 Die Update-Dateien stammen aus dem öffentlichen GitHub-Repository dieses Connectors. Sie werden ohne CMSManager-Token abgerufen. Bei vorübergehenden Fehlern kannst du die Update-Prüfung später erneut starten.
 
-[Build und Veröffentlichung](docs/release.md) · [Connector-API v1](api/README.md) · [Lizenz GPL-2.0-or-later](LICENSE)
+[Build und Veröffentlichung](docs/release.md) · [Connector-API v1](api/README.md) · [Sicherheitsrichtlinie](SECURITY.md) · [Lizenz GPL-2.0-or-later](LICENSE)

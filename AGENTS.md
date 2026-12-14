@@ -1,7 +1,15 @@
-# CMSManager-Connector
+# CMSManager-Connector für WordPress
 
-- Der REST-Endpunkt bleibt lesend und implementiert den Vertrag in `api/status-v1.schema.json`. Prüfe HTTPS, Berechtigungen und Cache-Schutz bei Änderungen am Endpunkt.
-- Halte Update-Verkehr und Connector-Abfragen getrennt. Die Update-Quelle verwendet öffentliche HTTPS-Release-Dateien. Sie erhält keine Website-URL, CMSManager-Tokens, Cookies oder Nutzerdaten.
-- Verwende synthetische CMS-Installationen. Installiere oder aktualisiere keine Kunden- oder Musterwebsite ohne ausdrückliche Zustimmung.
-- Führe `sh scripts/build.sh <ausgabe>` und die Connector-CI aus. Der Workflow erstellt geprüfte ZIPs und Metadaten. Veröffentliche einen Release nach ausdrücklicher Freigabe.
-- Vergib eine neue Version für geänderte Pakete. Die Connector-Version und API v1 werden unabhängig verwaltet.
+## Sicherheitsgrenzen
+
+- Halte den Status-Endpunkt lesend und API-v1-kompatibel. Er setzt HTTPS und ein eigenes Bearer-Token voraus. Speichere nur den Token-Hash, vergleiche ihn zeitkonstant und behalte getrennte Anfragelimits, die Parallelitätsgrenze und den Cache-Schutz bei. [API-Vertrag](api/README.md)
+- Beschränke Aktivieren, Deaktivieren sowie Erzeugen, Ersetzen und Widerrufen von Tokens auf berechtigte CMS-Administratoren. Verwende die nativen WordPress-Funktionen für REST, Berechtigungen und Updates. Einstellungen und Token gelten pro Site. Die Update-Suche verwendet die WordPress-eigenen Quellen und Caches.
+- Halte native Update-Abfragen und Status-Abfragen getrennt. Verwende für Connector-Updates ausschließlich die öffentlichen HTTPS-Release-Dateien und prüfe die Paket-Prüfsumme im vorgesehenen Update-Verfahren. Halte Website-URLs, Tokens, Cookies und Nutzerdaten aus dem öffentlichen Update-Kanal.
+- Ausgeschlossen sind CMS-Schreibzugriffe über die Statusroute, unverschlüsselter Statuszugriff, Klartextspeicherung oder Protokollierung von Tokens sowie die Weitergabe von Anmeldedaten über den Update-Kanal.
+- Halte vertrauliche Sicherheitsberichte und akzeptierte Restrisiken dauerhaft in der geschützten internen Ablage des Betreibers. Öffentliche Issues, Pull Requests und Release-Notizen bleiben frei von vertraulichen Angaben. [Sicherheitsrichtlinie](SECURITY.md)
+
+## Entwicklung und Veröffentlichung
+
+- Verwende synthetische CMS-Installationen und Testdaten. Installiere oder aktualisiere Kunden- und Musterwebsites nur mit ausdrücklicher Zustimmung.
+- Prüfe Änderungen an Paket oder Verhalten mit `sh scripts/build.sh <ausgabe>` und der Connector-CI. Achte auf den Statusvertrag, native Installation und Updates sowie den Erhalt der Konfiguration bei einem regulären Update.
+- Versioniere Pakete unabhängig von API v1. Gleiche die Paketversion mit Manifest beziehungsweise Plugin-Header und Changelog ab. Versionstags zeigen auf den geprüften Commit auf `main`. Veröffentliche ausschließlich nach ausdrücklicher Betreiberfreigabe über die geschützte Release-Umgebung. [Build und Veröffentlichung](docs/release.md)
