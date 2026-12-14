@@ -150,6 +150,38 @@ foreach (['error', 'redirect', 'success'] as $mode) {
         "An unsuccessful check was treated as confirmed during the retry wait for $mode");
 }
 
+// A recent active snapshot with an installed offer must not block a new search for an hour.
+$plugins = get_site_transient('update_plugins');
+$themes = get_site_transient('update_themes');
+$plugins->checked[$plugin] = '0.9.0';
+$plugins->response[$plugin] = (object) ['new_version' => '1.0.0'];
+$plugins->active = true;
+$plugins->last_checked = time() - 600;
+update_option(CHECKED_UPDATES_PREFIX . 'update_plugins', $plugins, false);
+delete_site_transient('update_plugins');
+$requests = [];
+status();
+check(!$requests && get_option(LAST_UPDATE_DIAGNOSTICS)['groups']['update_plugins']['refresh']
+    === 'Wartezeit nach dem letzten Suchversuch', 'An installation bypassed the five-minute wait');
+update_option(REFRESH_ATTEMPT_PREFIX . 'update_plugins', time() - 600, false);
+status();
+check(array_column($requests, 0) === ['plugins'], 'Stale installed offer with another update did not refresh only plugins');
+
+// A native transient can be fresh while missing a newly installed theme.
+unset($themes->checked[$theme]);
+$themes->checked['fixture-custom-theme'] = '1.0';
+set_site_transient('update_themes', $themes);
+delete_option(REFRESH_ATTEMPT_PREFIX . 'update_themes');
+$requests = [];
+status();
+check(array_column($requests, 0) === ['themes'], 'New theme did not refresh only themes');
+foreach (['update_plugins', 'update_themes'] as $name) {
+    delete_option(REFRESH_ATTEMPT_PREFIX . $name);
+}
+$requests = [];
+status();
+check(!$requests, 'Unchanged versions triggered a redundant search');
+
 $requests = [];
 $response = wp_remote_post('http://api.wordpress.org/core/version-check/1.7/');
 check(is_wp_error($response) && $response->get_error_code() === 'fixture_transport_error'
