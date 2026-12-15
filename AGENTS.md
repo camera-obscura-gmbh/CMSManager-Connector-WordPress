@@ -1,5 +1,11 @@
 # CMSManager-Connector für WordPress
 
+## Verbindliche Architekturentscheidungen
+
+- Behalte die nativen Update-Funktionen von WordPress bei. Ändere den CMS-Core nicht und betreibe keinen eigenen Update-Server.
+- Setze keine zusätzlichen Plugins oder Must-Use-Plugins ein. Hardware-Sicherheitsschlüssel und regelmäßige manuelle Signaturbestätigungen sind ausgeschlossen.
+- Wähle verhältnismäßige Sicherheitsmaßnahmen. Wäge den konkreten Schutzgewinn gegen Betriebsaufwand und Auswirkungen auf native Updates ab.
+
 ## Sicherheitsgrenzen
 
 - Halte den Status-Endpunkt lesend und API-v1-kompatibel. Er setzt HTTPS und ein eigenes Bearer-Token voraus. Speichere nur den Token-Hash, vergleiche ihn zeitkonstant und behalte getrennte Anfragelimits, die Parallelitätsgrenze und den Cache-Schutz bei. [API-Vertrag](api/README.md)
