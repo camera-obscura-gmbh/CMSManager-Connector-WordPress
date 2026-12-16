@@ -21,6 +21,8 @@ jobs:
   integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 14
+    outputs:
+      cms7: ${{ steps.files.outputs.cms7 }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,26 +75,34 @@ jobs:
           BROWSER_ARTIFACTS: ${{ runner.temp }}/plugin-screenshots
         run: bash tests/integration.sh wordpress "$CMS_VERSION" "$RUNNER_TEMP/connector"
       - name: Save plugin UI screenshots
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: plugin-screenshots
           path: ${{ runner.temp }}/plugin-screenshots/*.png
           if-no-files-found: warn
-          retention-days: 7
-      - name: Save tested release files
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.0
-        with:
-          name: connector-release
-          path: ${{ runner.temp }}/connector/*
-          if-no-files-found: error
-          retention-days: 7
+          retention-days: 2
+      - name: Record tested file hashes
+        if: github.event_name == 'workflow_dispatch' && inputs.prepare_release
+        id: files
+        env:
+          CMS_VERSION: ${{ matrix.version }}
+        run: |
+          diff -r "$RUNNER_TEMP/connector" "$RUNNER_TEMP/rebuild"
+          cd "$RUNNER_TEMP/connector"
+          set -o pipefail
+          export LC_ALL=C
+          digest="$(sha256sum * | sha256sum | cut -d' ' -f1)"
+          echo "cms${CMS_VERSION%%.*}=$digest" >> "$GITHUB_OUTPUT"
 
   release-draft:
     if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && startsWith(github.ref, 'refs/tags/v')
     needs: integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.draft.outputs.digest }}
+      release_id: ${{ steps.draft.outputs.release_id }}
     permissions:
       actions: read
       contents: write
@@ -107,21 +117,40 @@ jobs:
         run: |
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
-          checked=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch=main -f event=push -f head_sha="$GITHUB_SHA" \
-            --jq 'any(.workflow_runs[]; .conclusion == "success")')
-          test "$checked" = true
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: connector-release
-          path: dist
-      - name: Create a draft from the tested files
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for attempt in {1..60}; do
+            status="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f branch=main -f event=push -f head_sha="$GITHUB_SHA" \
+              --jq '.workflow_runs[0].conclusion // "pending"')"
+            [[ "$status" == pending ]] || break
+            sleep 15
+          done
+          test "$status" = success
+      - name: Reproduce the tested files and upload directly to the draft
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          CMS7: ${{ needs.integration.outputs.cms7 }}
         run: |
+          set -o pipefail
+          export LC_ALL=C
+          sh scripts/build.sh dist
           python3 scripts/release-metadata.py dist --verify-tag "$GITHUB_REF_NAME"
-          gh release create "$GITHUB_REF_NAME" "dist/cmsmanager-wordpress-${GITHUB_REF_NAME#v}.zip" \
-            "dist/update.json" dist/SHA256SUMS --verify-tag --draft --title "$GITHUB_REF_NAME" --notes-from-tag
+          digest="$(cd dist && sha256sum * | sha256sum | cut -d' ' -f1)"
+          test "$digest" = "$CMS7"
+          cd dist
+          files=(cmsmanager-wordpress-${GITHUB_REF_NAME#v}.zip update.json SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+            --verify-tag --draft --title "$GITHUB_REF_NAME" --notes-from-tag
+          release_id="$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" | jq -e --argjson count "${#files[@]}" '
+            .draft and (.prerelease | not) and .tag_name == env.GITHUB_REF_NAME
+            and (.assets | length == $count) and all(.assets[]; .state == "uploaded")
+          '
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir ../draft
+          diff -r . ../draft
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 
   release-publish:
     needs: release-draft
@@ -139,21 +168,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: connector-release
-          path: dist
       - name: Verify the draft and publish the tested files
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release-draft.outputs.release_id }}
+          EXPECTED: ${{ needs.release-draft.outputs.digest }}
         run: |
+          set -o pipefail
+          export LC_ALL=C
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
-          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft
-          diff -r dist draft
-          python3 scripts/release-metadata.py draft --verify-tag "$GITHUB_REF_NAME"
-          gh release edit "$GITHUB_REF_NAME" --verify-tag --draft=false --latest
+          api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$api" | jq -e '
+            .draft and (.prerelease | not) and .tag_name == env.GITHUB_REF_NAME
+            and (.assets | length == 3) and all(.assets[]; .state == "uploaded")
+          '
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir dist
+          test "$(cd dist && sha256sum * | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+          python3 scripts/release-metadata.py dist --verify-tag "$GITHUB_REF_NAME"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)" = "$(git rev-parse "$GITHUB_REF")"
+          gh api --method PATCH "$api" -F draft=false -f make_latest=true --jq .html_url
           test "$(gh release view "$GITHUB_REF_NAME" --json isImmutable --jq .isImmutable)" = true
       - name: Verify the public update feed and download
         run: |

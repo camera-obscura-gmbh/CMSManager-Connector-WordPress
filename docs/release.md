@@ -5,10 +5,18 @@ Für den Build werden PHP, Python 3, ZIP und eine Shell benötigt. `sh scripts/b
 Der Build übernimmt die fünf neuesten Abschnitte aus der im ZIP enthaltenen `CHANGELOG.md` in `update.json`. Beginne mit der Paketversion als `## X.Y.Z` und verwende pro Änderung eine Zeile mit `- `. Die gesamte Update-Datei darf höchstens 16 KiB groß sein.
 
 1. Version in Quellcode, Plugin-Header und Changelog abgleichen.
-2. Nach erfolgreicher Pflicht-CI für den zusammengeführten Commit auf `main` einen Tag `vX.Y.Z` genau auf diesen Commit setzen. Den Workflow **Connector CI** für diesen Tag mit **Prepare a checked release and wait for publication approval** starten.
-3. Der Workflow prüft den Tag, testet und baut das Paket reproduzierbar und erstellt daraus den Release-Entwurf.
-4. Die Veröffentlichung im Workflow über **Review deployments** für die Umgebung `connector-release` freigeben. Der Job lädt den Entwurf erneut herunter, vergleicht seine Assets bytegenau mit den getesteten Dateien und veröffentlicht ihn als neuesten unveränderlichen Release.
-5. Der Workflow prüft anschließend den öffentlichen Latest-Feed und die versionierte ZIP. Ein Fehler nach Veröffentlichung ist im Actions-Lauf sichtbar. In diesem Fall den Update-Kanal prüfen und einen korrigierten Stand über den regulären Release-Prozess veröffentlichen.
+2. Übertrage die geprüften Änderungen auf `main`. Setze nach erfolgreicher Pflicht-CI auf `main` den annotierten Tag `vX.Y.Z` auf genau den geprüften Commit und verwende die Änderungen dieser Version als Tag-Nachricht.
+3. Starte **Connector CI** mit dem Tag als Ref und `prepare_release=true`. Übergebe den direkten Actions-Link aus `html_url` der [Dispatch-Antwort](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) (API-Version `2026-03-10`).
+
+Der Workflow verlangt die erfolgreiche Pflicht-CI für genau diesen Commit auf `main`. Läuft sie noch, wartet GitHub Actions bis zu 15 Minuten darauf. Jeder Integrationsjob prüft die Reproduzierbarkeit und übergibt eine SHA-256-Prüfsumme über die Dateinamen und Einzelprüfsummen. Der Entwurfsjob baut das Paket erneut und verlangt Übereinstimmung mit allen Integrationsjobs. Er lädt die Dateien direkt in den Entwurf, lädt sie zur Kontrolle wieder herunter und vergleicht sie bytegenau.
+
+Die WordPress-Browsertests speichern vorhandene Screenshots nur bei Fehlern für zwei Tage als Actions-Artefakt.
+
+## Manuelle Freigabe
+
+Öffne den Lauf und prüfe Tag, Commit und Entwurf. Gib die Umgebung `connector-release` über **Review deployments** frei. Erst danach prüft der Workflow erneut Tag, Entwurfs-ID, Dateibestand, Prüfsummen und Update-Metadaten. Bei Abweichungen bricht er ab. Prüfe einen verbliebenen Entwurf vor einem neuen Versuch.
+
+Nach der Veröffentlichung als neuester unveränderlicher Release prüft der Workflow den öffentlichen Latest-Feed und die versionierte ZIP. Prüfe bei einem nachträglichen Fehler den Update-Kanal und veröffentliche gegebenenfalls eine korrigierte Version über den regulären Prozess.
 
 ## Einmalige GitHub-Einstellungen
 
